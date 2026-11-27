@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
@@ -54,8 +55,7 @@ import kotlinx.coroutines.launch
 data class CanvasLook(
     val background: Color,
     val pageShadow: Color,
-    /** Draw pages inverted (night mode): white paper becomes black. */
-    val invert: Boolean = false,
+    val colors: PageColors = PageColors.Original,
 )
 
 /** Screen pixels a mouse wheel's notch scrolls (the reference's step). */
@@ -83,7 +83,8 @@ fun PageCanvas(
     margin: Dp = 0.dp,
     gesturesEnabled: Boolean = true,
     onTap: (Offset, PagePoint?) -> Unit = { _, _ -> },
-    onLongPress: (Offset, PagePoint?) -> Unit = { _, _ -> },
+    onLongPress: (Offset, PagePoint?, PagePoint?, Boolean) -> Unit = { _, _, _, _ -> },
+    onLongPressCancel: () -> Unit = {},
     onDoubleTap: () -> Unit = {},
     onGestureStart: () -> Unit = {},
     /** A drag with the mouse's main button: from and to, on the page it began on (text selection). */
@@ -101,14 +102,18 @@ fun PageCanvas(
     // device pixels per point beyond which a whole page isn't worth more pixels (tiles take over)
     val maxScale = with(density) { 4.dp.toPx() }
     val flinger = remember { arrayOfNulls<Job>(1) }
+    val heldAt = remember(state) { arrayOfNulls<Offset>(1) }
+    val reportHold by rememberUpdatedState(onLongPress)
+    val cancelHold by rememberUpdatedState(onLongPressCancel)
     val mouseSelect by rememberUpdatedState(onMouseSelect)
     val mouseHover by rememberUpdatedState(onMouseHover)
     val wheelZoom by rememberUpdatedState(onWheelZoom)
 
     // keep the renderers working on what is in view
-    LaunchedEffect(state, images, generation) {
+    val raster = look.colors.raster
+    LaunchedEffect(state, images, generation, maxScale, raster) {
         snapshotFlow { Triple(state.zoom, state.scrollX to state.scrollY, state.layout) }.collect {
-            images.want(state.requests(generation, maxScale * 4f))
+            images.want(state.requests(generation, maxScale * 4f, raster))
         }
     }
 
@@ -132,7 +137,10 @@ fun PageCanvas(
                         }
                     },
                     onTap = { p -> onTap(p, state.screenToPage(p)) },
-                    onLongPress = { p -> onLongPress(p, state.screenToPage(p)) },
+                    onLongPress = { p ->
+                        heldAt[0] = p
+                        reportHold(p, state.screenToPage(p), null, false)
+                    },
                     onPress = { flinger[0]?.cancel() },
                 )
             }
@@ -170,74 +178,110 @@ fun PageCanvas(
             .pointerInput(state, gesturesEnabled) {
                 if (!gesturesEnabled) return@pointerInput
                 val touchSlop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    flinger[0]?.cancel()
-                    // a drag with the mouse's main button selects text instead of moving the page; the
-                    // right and middle buttons still move it
-                    val buttons = currentEvent.buttons
-                    val select = mouseSelect
-                        ?.takeIf { down.type == PointerType.Mouse && !buttons.isSecondaryPressed && !buttons.isTertiaryPressed }
-                        ?.let { f -> state.screenToPage(down.position)?.let { from -> from to f } }
-                    if (select != null) {
-                        val (from, report) = select
+                try {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        heldAt[0] = null
+                        flinger[0]?.cancel()
+                        // a drag with the mouse's main button selects text instead of moving the page; the
+                        // right and middle buttons still move it
+                        val buttons = currentEvent.buttons
+                        val select = mouseSelect
+                            ?.takeIf { down.type == PointerType.Mouse && !buttons.isSecondaryPressed && !buttons.isTertiaryPressed }
+                            ?.let { f -> state.screenToPage(down.position)?.let { from -> from to f } }
+                        if (select != null) {
+                            val (from, report) = select
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    heldAt[0] = null
+                                    break
+                                }
+                                if ((change.position - down.position).getDistance() > touchSlop) {
+                                    state.screenToPageOf(from.page, change.position)?.let { report(from, it) }
+                                    change.consume()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+                        val tracker = VelocityTracker()
+                        tracker.addPosition(down.uptimeMillis, down.position)
+                        var moved = Offset.Zero
+                        var zoomed = 1f
+                        var started = false
+                        var pinched = false
+                        var centroid = down.position
+                        var lastChange: PointerInputChange = down
                         while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            if ((change.position - down.position).getDistance() > touchSlop) {
-                                state.screenToPageOf(from.page, change.position)?.let { report(from, it) }
-                                change.consume()
+                            // Observe Android's consumed cancellation events before the tap detector
+                            // also consumes normal releases following a hold.
+                            val initial = awaitPointerEvent(PointerEventPass.Initial)
+                            val start = heldAt[0]
+                            if (start != null && !started) {
+                                val change = initial.changes.firstOrNull { it.id == down.id }
+                                if (initial.changes.count { it.pressed } > 1 || change == null || change.isConsumed) {
+                                    heldAt[0] = null
+                                    cancelHold()
+                                } else {
+                                    val from = state.screenToPage(start)
+                                    val end = if ((change.position - start).getDistance() > touchSlop && from != null) {
+                                        state.screenToPageOf(from.page, change.position)
+                                    } else null
+                                    if (!change.pressed || change.position != change.previousPosition) {
+                                        reportHold(start, from, end, !change.pressed)
+                                    }
+                                    change.consume()
+                                    if (!change.pressed) {
+                                        heldAt[0] = null
+                                        break
+                                    }
+                                    continue
+                                }
+                            }
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            val zoomChange = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            if (!started) {
+                                moved += pan
+                                zoomed *= zoomChange
+                                if (moved.getDistance() > touchSlop || abs(1f - zoomed) * size.width / 2f > touchSlop) {
+                                    started = true
+                                    onGestureStart()
+                                }
+                            }
+                            if (started) {
+                                if (pressed.size > 1) {
+                                    pinched = true
+                                    val c = event.calculateCentroid()
+                                    centroid = c
+                                    if (zoomChange != 1f) state.zoomBy(zoomChange, c)
+                                }
+                                if (pan != Offset.Zero) state.scrollBy(pan.x, pan.y)
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                            lastChange = pressed.first()
+                            tracker.addPosition(lastChange.uptimeMillis, lastChange.position)
+                        }
+                        if (!started) return@awaitEachGesture
+                        val v = tracker.calculateVelocity()
+                        val velocity = if (pinched) Offset.Zero else Offset(v.x, v.y)
+                        val rest = if (pinched) state.pinchRest() else null
+                        flinger[0] = scope.launch {
+                            if (rest != null) {
+                                val anim = Animatable(state.zoom)
+                                anim.animateTo(rest, tween(DOUBLE_TAP_MS)) { state.zoomTo(value, centroid) }
+                            } else {
+                                settle(state, velocity, density.density)
                             }
                         }
-                        return@awaitEachGesture
                     }
-                    val tracker = VelocityTracker()
-                    tracker.addPosition(down.uptimeMillis, down.position)
-                    var moved = Offset.Zero
-                    var zoomed = 1f
-                    var started = false
-                    var pinched = false
-                    var centroid = down.position
-                    var lastChange: PointerInputChange = down
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        val zoomChange = event.calculateZoom()
-                        val pan = event.calculatePan()
-                        if (!started) {
-                            moved += pan
-                            zoomed *= zoomChange
-                            if (moved.getDistance() > touchSlop || abs(1f - zoomed) * size.width / 2f > touchSlop) {
-                                started = true
-                                onGestureStart()
-                            }
-                        }
-                        if (started) {
-                            if (pressed.size > 1) {
-                                pinched = true
-                                val c = event.calculateCentroid()
-                                centroid = c
-                                if (zoomChange != 1f) state.zoomBy(zoomChange, c)
-                            }
-                            if (pan != Offset.Zero) state.scrollBy(pan.x, pan.y)
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                        lastChange = pressed.first()
-                        tracker.addPosition(lastChange.uptimeMillis, lastChange.position)
-                    }
-                    if (!started) return@awaitEachGesture
-                    val v = tracker.calculateVelocity()
-                    val velocity = if (pinched) Offset.Zero else Offset(v.x, v.y)
-                    val rest = if (pinched) state.pinchRest() else null
-                    flinger[0] = scope.launch {
-                        if (rest != null) {
-                            val anim = Animatable(state.zoom)
-                            anim.animateTo(rest, tween(DOUBLE_TAP_MS)) { state.zoomTo(value, centroid) }
-                        } else {
-                            settle(state, velocity, density.density)
-                        }
+                } finally {
+                    if (heldAt[0] != null) {
+                        heldAt[0] = null
+                        cancelHold()
                     }
                 }
             },
@@ -279,9 +323,11 @@ private fun DrawScope.drawPages(state: ViewerState, images: PageImages, gen: Lon
         val r = state.pageRectOnScreen(i)
         // a thin shadow line around the paper, as a printed page on a grey desk
         drawRect(look.pageShadow, topLeft = Offset(r.left - 1f, r.top - 1f), size = Size(r.width + 2f, r.height + 2f))
-        drawRect(if (look.invert) Color.Black else Color.White, topLeft = r.topLeft, size = r.size)
-        val base = images.get(ImageKey(i, gen, state.baseLevel())) ?: images.get(ImageKey(i, gen, 0)) ?: images.latestBase(i)
-        if (base != null) drawImageIn(base, r, look.invert)
+        drawRect(if (look.colors.darkPaper) Color.Black else Color.White, topLeft = r.topLeft, size = r.size)
+        val raster = look.colors.raster
+        val base = images.get(ImageKey(i, gen, state.baseLevel(), colors = raster))
+            ?: images.get(ImageKey(i, gen, 0, colors = raster)) ?: images.latestBase(i, raster)
+        if (base != null) drawImageIn(base, r, look.colors.filter)
         if (level > 0) {
             val s = state.levelScale(i, level, maxScale)
             val k = state.pixelsPerPoint(i) / s
@@ -294,28 +340,15 @@ private fun DrawScope.drawPages(state: ViewerState, images: PageImages, gen: Lon
             val vx1 = ((size.width - r.left) / k).toInt() / ViewerState.TILE
             val vy1 = ((size.height - r.top) / k).toInt() / ViewerState.TILE
             for (ty in vy0..minOf(vy1, rows - 1)) for (tx in vx0..minOf(vx1, cols - 1)) {
-                val t = images.get(ImageKey(i, gen, level, ty * cols + tx)) ?: continue
+                val t = images.get(ImageKey(i, gen, level, ty * cols + tx, raster)) ?: continue
                 val dst = Rect(r.left + t.x * k, r.top + t.y * k, r.left + (t.x + t.bitmap.width) * k, r.top + (t.y + t.bitmap.height) * k)
-                drawImageIn(t, dst, look.invert)
+                drawImageIn(t, dst, look.colors.filter)
             }
         }
     }
 }
 
-/** Night Mode: each pixel becomes inverted grey (255 − the mean of R, G and B), as the reference draws pages. */
-private const val THIRD = -1f / 3f
-private val invertFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-    androidx.compose.ui.graphics.ColorMatrix(
-        floatArrayOf(
-            THIRD, THIRD, THIRD, 0f, 255f,
-            THIRD, THIRD, THIRD, 0f, 255f,
-            THIRD, THIRD, THIRD, 0f, 255f,
-            0f, 0f, 0f, 1f, 0f,
-        ),
-    ),
-)
-
-private fun DrawScope.drawImageIn(img: PageImage, dst: Rect, invert: Boolean) {
+private fun DrawScope.drawImageIn(img: PageImage, dst: Rect, filter: androidx.compose.ui.graphics.ColorFilter?) {
     val l = dst.left.roundToInt()
     val t = dst.top.roundToInt()
     drawImage(
@@ -325,7 +358,7 @@ private fun DrawScope.drawImageIn(img: PageImage, dst: Rect, invert: Boolean) {
         dstOffset = IntOffset(l, t),
         dstSize = IntSize((dst.right.roundToInt() - l).coerceAtLeast(1), (dst.bottom.roundToInt() - t).coerceAtLeast(1)),
         filterQuality = FilterQuality.Medium,
-        colorFilter = if (invert) invertFilter else null,
+        colorFilter = filter,
     )
 }
 

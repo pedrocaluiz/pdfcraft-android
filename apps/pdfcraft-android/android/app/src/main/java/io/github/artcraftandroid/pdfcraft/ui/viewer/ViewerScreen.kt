@@ -173,13 +173,15 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
 
     val search = doc.search
     val selection = doc.selection
+    var lookupAction by remember(doc) { mutableStateOf<LookupAction?>(null) }
+    val heldSelectionJob = remember(doc) { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     // on a desktop, zoom buttons at the bottom right: with the bars, or for a moment when the mouse
     // comes near the corner or the wheel zooms, as the reference has them
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     val desktop = remember(config) { isDesktop(context, config) }
     val zoomButtons = remember(doc) { ZoomButtonsState(scope) }
     LaunchedEffect(ctl.barsVisible) { if (!ctl.barsVisible) zoomButtons.hide() }
-    val canvasLook = CanvasLook(background = c.desk, pageShadow = c.pageEdge, invert = ctl.nightMode)
+    val canvasLook = CanvasLook(background = c.desk, pageShadow = c.pageEdge, colors = ctl.pageColors)
 
     BackHandler(enabled = ctl.searching || ctl.tool != ViewerTool.None || selection.selection != null) {
         when {
@@ -242,16 +244,28 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 if (desktop && corner) zoomButtons.poke()
             },
             onWheelZoom = { if (desktop) zoomButtons.poke() },
-            onLongPress = { p, at ->
-                if (at != null) scope.launch {
-                    val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
-                    // no word there: a picture, or the page menu, as the reference's long press
-                    if (!selection.selectWordAt(at, slop) && ctl.tool == ViewerTool.None && !vm.readingMode) vm.longPressPage(doc, at, p)
+            onLongPress = { position, start, end, released ->
+                if (start != null) {
+                    heldSelectionJob[0]?.cancel()
+                    heldSelectionJob[0] = scope.launch {
+                        val slop = 12f / doc.viewer.pixelsPerPoint(start.page).coerceAtLeast(0.1f) * density.density
+                        val selected = selection.selectWordAt(start, slop, end)
+                        if (released && ctl.tool == ViewerTool.None && !vm.readingMode) {
+                            when {
+                                !selected -> vm.longPressPage(doc, start, position)
+                                doc.info.allowsCopying -> lookupAction = vm.lookupAction
+                            }
+                        }
+                    }
                 }
+            },
+            onLongPressCancel = {
+                heldSelectionJob[0]?.cancel()
+                selection.clear()
             },
             overlay = {
                 if (ctl.tool == ViewerTool.None || ctl.tool == ViewerTool.FillSign) drawFieldTints(doc)
-                if (!doc.info.commentsHidden) drawNotes(doc, ctl.nightMode, vm.selectedComment?.takeIf { it.first === doc }?.second)
+                if (!doc.info.commentsHidden) drawNotes(doc, ctl.pageColors.darkPaper, vm.selectedComment?.takeIf { it.first === doc }?.second)
                 vm.selectedComment?.takeIf { it.first === doc }?.second?.let { drawCommentSelection(doc, it) }
                 vm.readAloud?.let { drawReadAloud(doc, it) }
                 drawSearchHits(doc)
@@ -439,7 +453,15 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
         selection.selection?.let { sel ->
             SelectionHandles(doc, sel)
             // out of the way while a handle is dragged; back where the selection ends
-            if (selection.magnifierAt == null) SelectionMenu(vm, doc, sel)
+            if (selection.magnifierAt == null && lookupAction == null) {
+                SelectionMenu(vm, doc, sel) { lookupAction = vm.lookupAction }
+            }
+        }
+        lookupAction?.let { action ->
+            LookupSheet(vm, doc, action, change = { lookupAction = it }, close = { lookupAction = null })
+        }
+        LaunchedEffect(selection.selection?.range) {
+            if (selection.selection == null) lookupAction = null
         }
 
         // Sheets and dialogs.

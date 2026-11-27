@@ -1,3 +1,7 @@
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -230,19 +234,72 @@ abstract class OcrModels : DefaultTask() {
     }
 }
 
+/** Stages the verified offline translation model without retaining binary weights in Git. */
+abstract class TranslationModels : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val manifest: RegularFileProperty
+    @get:LocalState abstract val cacheDir: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val cache = cacheDir.get().asFile.apply { mkdirs() }
+        val out = outputDir.get().dir("translation").asFile.apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val files = manifest.get().asFile.readLines().filter { it.isNotBlank() }
+        check(files.isNotEmpty()) { "No translation assets are pinned." }
+        for (line in files) {
+            val (name, sha256, url) = line.split(' ', limit = 3)
+            require(name.matches(Regex("[A-Za-z0-9_.-]+")) && name != "." && name != "..")
+            require(sha256.matches(Regex("[a-f0-9]{64}")) && url.startsWith("https://"))
+            val cached = File(cache, name)
+            if (!cached.isFile || hash(cached) != sha256) {
+                val partial = File.createTempFile("translation-", ".part", cache)
+                try {
+                    val download = URI.create(url).toURL().openConnection()
+                    download.connectTimeout = 15_000
+                    download.readTimeout = 60_000
+                    download.getInputStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
+                    check(hash(partial) == sha256) { "Translation asset checksum mismatch: $name" }
+                    Files.move(partial.toPath(), cached.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    partial.delete()
+                }
+            }
+            cached.copyTo(File(out, name), overwrite = true)
+        }
+    }
+
+    private fun hash(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n == -1) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
 android {
     namespace = "io.github.artcraftandroid.pdfcraft"
     compileSdk = 37
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "io.github.artcraftandroid.pdfcraft"
+        applicationId = "io.github.pedrocaluiz.pdfcraft"
         minSdk = minApi
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion
         ndk { abiFilters.addAll(rustAbis) }
     }
+
+    androidResources.noCompress.add("onnx")
 
     signingConfigs {
         if (releaseKeystore != null) {
@@ -328,6 +385,11 @@ androidComponents {
                 File(assetsDir, "fonts/OFL-Inter.txt") to "licences/OFL-Inter.txt",
                 File(assetsDir, "icons/LICENSE-lucide.txt") to "licences/LICENSE-lucide.txt",
                 File(assetsDir, "fonts/OFL-DancingScript.txt") to "licences/OFL-DancingScript.txt",
+                File(cargoWorkspaceDir, "apps/pdfcraft-android/dictionary/CC-BY-SA-4.0.txt") to "licences/dictionary/CC-BY-SA-4.0.txt",
+                File(cargoWorkspaceDir, "apps/pdfcraft-android/translation/README.md") to "licences/translation/README.md",
+                File(cargoWorkspaceDir, "apps/pdfcraft-android/translation/ONNX-Runtime-MIT.txt") to "licences/translation/ONNX-Runtime-MIT.txt",
+                File(cargoWorkspaceDir, "apps/pdfcraft-android/translation/ONNX-Runtime-ThirdPartyNotices.txt") to "licences/translation/ONNX-Runtime-ThirdPartyNotices.txt",
+                File(cargoWorkspaceDir, "LICENSE-APACHE") to "licences/translation/Apache-2.0.txt",
                 File(cargoWorkspaceDir, "vendor/hayro-interpret/assets/LICENSE_FOXIT") to "licences/LICENSE-foxit.txt",
             )
             files.from(map.keys)
@@ -341,6 +403,11 @@ androidComponents {
             modelsDir.set(File(assetsDir, "models"))
             outputs.upToDateWhen { false }
         }
+        val translation = tasks.register<TranslationModels>("translationModels$name") {
+            manifest.set(File(cargoWorkspaceDir, "apps/pdfcraft-android/translation/assets.lock"))
+            cacheDir.set(File(cargoWorkspaceDir, "apps/pdfcraft-android/.translation-model-cache"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(translation, TranslationModels::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(models, OcrModels::outputDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoNdkBuild::outputDir)
         variant.sources.java?.addGeneratedSourceDirectory(bindgen, UniffiBindgen::outputDir)
@@ -366,5 +433,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.exifinterface)
     implementation(libs.jna) { artifact { type = "aar" } }
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     testImplementation(libs.junit)
 }

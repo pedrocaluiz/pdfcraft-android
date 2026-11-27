@@ -6,3 +6,5 @@
 .claude/
 # the phone parity tracker stays on this computer, out of the repo
 /docs/parity-mobile.md
+
+/apps/pdfcraft-android/.translation-model-cache/

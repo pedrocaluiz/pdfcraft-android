@@ -799,4 +799,8 @@
     <string name="service_action_back">Voltar 15 segundos</string>
     <string name="service_action_forward">Avançar 15 segundos</string>
     <string name="service_action_stop">Parar</string>
+    <string name="viewer_color_title">Cores da página</string>
+    <string name="viewer_color_original">Original</string>
+    <string name="viewer_color_invert_all">Inverter todas as cores</string>
+    <string name="viewer_color_keep_images">Inverter cores e manter imagens</string>
 </resources>

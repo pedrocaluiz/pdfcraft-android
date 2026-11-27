@@ -63,6 +63,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.annotation.StringRes
@@ -379,6 +381,13 @@ private fun Preferences(vm: AppViewModel) {
         PdfSwitch(vm.eInkMode, { vm.updateEInkMode(it) })
     }
     Text(stringResource(R.string.home_eink_mode_body), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+    SheetDivider()
+    Section(stringResource(R.string.lookup_preferences))
+    for (action in io.github.artcraftandroid.pdfcraft.ui.viewer.LookupAction.entries) {
+        val active = vm.lookupAction == action
+        SheetRow(null, stringResource(action.label), { vm.updateLookupAction(action) }, modifier = Modifier.semantics { selected = active }, checked = active)
+    }
+    Text(stringResource(R.string.lookup_language_pair), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
     SheetDivider()
     Section(stringResource(R.string.home_section_keyboard))
     SheetRow(null, stringResource(R.string.home_keyboard_shortcuts), { vm.updateKeyboardShortcuts(!vm.keyboardShortcuts) }) {

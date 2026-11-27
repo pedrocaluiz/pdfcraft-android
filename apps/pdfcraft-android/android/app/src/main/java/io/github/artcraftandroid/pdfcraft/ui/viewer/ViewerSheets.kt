@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -40,6 +41,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,7 +60,6 @@ import io.github.artcraftandroid.pdfcraft.ui.BarIcon
 import io.github.artcraftandroid.pdfcraft.ui.LucideIcons
 import io.github.artcraftandroid.pdfcraft.ui.OpenDocument
 import io.github.artcraftandroid.pdfcraft.ui.PdfSheet
-import io.github.artcraftandroid.pdfcraft.ui.PdfSwitch
 import io.github.artcraftandroid.pdfcraft.ui.SheetBackHeader
 import io.github.artcraftandroid.pdfcraft.ui.GroupDivider
 import io.github.artcraftandroid.pdfcraft.ui.SheetDivider
@@ -249,40 +251,52 @@ internal fun modifiedLabel(t: Long, yesterday: String, now: Long = System.curren
 
 /**
  * View settings: Continuous, Single page, Reading Mode, Two pages and Two pages with cover page
- * (on a tablet, or a phone that Extra Features lets have them), then the Night Mode switch.
+ * (on a tablet, or a phone that Extra Features lets have them), then the page color options.
  */
 @Composable
 fun ViewSettingsSheet(vm: AppViewModel, doc: OpenDocument) {
     val ctl = doc.controller
     PdfSheet(onDismiss = { ctl.sheet = ViewerSheet.None }) {
         SheetBackHeader(stringResource(R.string.sheet_view_settings), onBack = { ctl.sheet = ViewerSheet.More })
-        SheetRow(LucideIcons.GalleryVerticalEnd, stringResource(R.string.sheet_continuous), {
-            vm.setPageMode(doc, PageMode.Continuous)
-            ctl.sheet = ViewerSheet.None
-        }, checked = doc.viewer.mode == PageMode.Continuous && doc.viewer.spread == Spread.None && !vm.readingMode)
-        SheetRow(LucideIcons.File, stringResource(R.string.sheet_single_page), {
-            vm.setPageMode(doc, PageMode.SinglePage)
-            ctl.sheet = ViewerSheet.None
-        }, checked = doc.viewer.mode == PageMode.SinglePage && !vm.readingMode)
-        SheetRow(LucideIcons.BookOpenText, stringResource(R.string.sheet_reading_mode), {
-            ctl.sheet = ViewerSheet.None
-            vm.openReadingMode(doc)
-        }, checked = vm.readingMode)
-        if (vm.twoPagesOffered) {
-            SheetRow(LucideIcons.Columns2, stringResource(R.string.sheet_two_pages), {
-                vm.setPageMode(doc, PageMode.Continuous, Spread.TwoPages)
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SheetRow(LucideIcons.GalleryVerticalEnd, stringResource(R.string.sheet_continuous), {
+                vm.setPageMode(doc, PageMode.Continuous)
                 ctl.sheet = ViewerSheet.None
-            }, checked = doc.viewer.spread == Spread.TwoPages && !vm.readingMode)
-            SheetRow(LucideIcons.BookOpen, stringResource(R.string.sheet_two_pages_cover), {
-                vm.setPageMode(doc, PageMode.Continuous, Spread.TwoPagesCover)
+            }, checked = doc.viewer.mode == PageMode.Continuous && doc.viewer.spread == Spread.None && !vm.readingMode)
+            SheetRow(LucideIcons.File, stringResource(R.string.sheet_single_page), {
+                vm.setPageMode(doc, PageMode.SinglePage)
                 ctl.sheet = ViewerSheet.None
-            }, checked = doc.viewer.spread == Spread.TwoPagesCover && !vm.readingMode)
+            }, checked = doc.viewer.mode == PageMode.SinglePage && !vm.readingMode)
+            SheetRow(LucideIcons.BookOpenText, stringResource(R.string.sheet_reading_mode), {
+                ctl.sheet = ViewerSheet.None
+                vm.openReadingMode(doc)
+            }, checked = vm.readingMode)
+            if (vm.twoPagesOffered) {
+                SheetRow(LucideIcons.Columns2, stringResource(R.string.sheet_two_pages), {
+                    vm.setPageMode(doc, PageMode.Continuous, Spread.TwoPages)
+                    ctl.sheet = ViewerSheet.None
+                }, checked = doc.viewer.spread == Spread.TwoPages && !vm.readingMode)
+                SheetRow(LucideIcons.BookOpen, stringResource(R.string.sheet_two_pages_cover), {
+                    vm.setPageMode(doc, PageMode.Continuous, Spread.TwoPagesCover)
+                    ctl.sheet = ViewerSheet.None
+                }, checked = doc.viewer.spread == Spread.TwoPagesCover && !vm.readingMode)
+            }
+            GroupDivider()
+            SheetTitle(stringResource(R.string.viewer_color_title))
+            Column(Modifier.selectableGroup()) {
+                for (colors in PageColors.entries) {
+                    val active = ctl.pageColors == colors
+                    SheetRow(null, stringResource(colors.label), {
+                        vm.setPageColors(doc, colors)
+                        ctl.sheet = ViewerSheet.None
+                    }, checked = active, modifier = Modifier.semantics {
+                        role = Role.RadioButton
+                        selected = active
+                    })
+                }
+            }
+            Spacer(Modifier.height(24.dp))
         }
-        GroupDivider()
-        SheetRow(LucideIcons.Moon, stringResource(R.string.sheet_night_mode), { vm.setNightMode(doc, !ctl.nightMode); ctl.sheet = ViewerSheet.None }) {
-            PdfSwitch(ctl.nightMode, { vm.setNightMode(doc, it); ctl.sheet = ViewerSheet.None })
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

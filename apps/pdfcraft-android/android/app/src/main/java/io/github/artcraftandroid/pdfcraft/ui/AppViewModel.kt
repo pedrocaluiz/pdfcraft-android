@@ -23,6 +23,7 @@ import androidx.compose.runtime.snapshotFlow
 import io.github.artcraftandroid.pdfcraft.ui.viewer.LinkFlash
 import io.github.artcraftandroid.pdfcraft.ui.viewer.PagePoint
 import io.github.artcraftandroid.pdfcraft.ui.viewer.ReadAloud
+import io.github.artcraftandroid.pdfcraft.ui.viewer.PageColors
 import io.github.artcraftandroid.pdfcraft.ui.viewer.ViewerTool
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -42,6 +43,8 @@ import io.github.artcraftandroid.pdfcraft.text
 import io.github.artcraftandroid.pdfcraft.core.MobileException
 import io.github.artcraftandroid.pdfcraft.engine.DocumentFiles
 import io.github.artcraftandroid.pdfcraft.engine.Engine
+import io.github.artcraftandroid.pdfcraft.engine.OfflineLookup
+import io.github.artcraftandroid.pdfcraft.ui.viewer.LookupAction
 import io.github.artcraftandroid.pdfcraft.engine.RecentFile
 import io.github.artcraftandroid.pdfcraft.engine.RecentFiles
 import io.github.artcraftandroid.pdfcraft.engine.userMessage
@@ -229,7 +232,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             }
             doc.writable = writable
             loadLinks(eng, doc)
-            doc.controller.nightMode = savedNightMode
+            doc.controller.pageColors = savedPageColors
             doc.viewer.switchMode(savedPageMode, savedSpread)
             // a file left in Reading Mode reopens in it, unless it was opened for a tool
             readingMode = recent?.reading == true && pendingTool == null
@@ -761,6 +764,23 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** The viewer's bottom toolbar as the user arranged it (More tools ▸ Customize toolbar). */
     val quickToolbar = io.github.artcraftandroid.pdfcraft.ui.viewer.QuickToolbarPrefs(app)
     private val appPrefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
+
+    val offlineLookup = OfflineLookup(app.assets)
+
+    var lookupAction by mutableStateOf(LookupAction.entries.firstOrNull {
+        it.name == appPrefs.getString("longPressLookup", null)
+    } ?: LookupAction.Translate)
+        private set
+
+    fun updateLookupAction(action: LookupAction) {
+        lookupAction = action
+        appPrefs.edit().putString("longPressLookup", action.name).apply()
+    }
+
+    override fun onCleared() {
+        offlineLookup.close()
+        super.onCleared()
+    }
     private val bookmarkStore = UserBookmarks(File(app.filesDir, "bookmarks.json"))
 
     /** The Search tab's last searches, newest first (kept on the phone, as the reference keeps them). */
@@ -887,7 +907,12 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         appPrefs.edit().putBoolean("twoPagesOnPhones", on).apply()
     }
 
-    val savedNightMode: Boolean get() = appPrefs.getBoolean("nightMode", false)
+    private val savedPageColors: PageColors
+        get() {
+            val saved = appPrefs.getString("pageColors", null)
+            return PageColors.entries.firstOrNull { it.name == saved }
+                ?: if (appPrefs.getBoolean("nightMode", false)) PageColors.Night else PageColors.Original
+        }
 
     fun setPageMode(doc: OpenDocument, mode: io.github.artcraftandroid.pdfcraft.ui.viewer.PageMode, spread: io.github.artcraftandroid.pdfcraft.ui.viewer.Spread = io.github.artcraftandroid.pdfcraft.ui.viewer.Spread.None) {
         // leaving Reading Mode: a canvas laid out already followed the page read; else it shows it on layout
@@ -903,9 +928,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         appPrefs.edit().putString("pageMode", saved).apply()
     }
 
-    fun setNightMode(doc: OpenDocument, on: Boolean) {
-        doc.controller.nightMode = on
-        appPrefs.edit().putBoolean("nightMode", on).apply()
+    fun setPageColors(doc: OpenDocument, colors: PageColors) {
+        doc.controller.pageColors = colors
+        appPrefs.edit().putString("pageColors", colors.name).apply()
     }
 
     fun openReadingMode(doc: OpenDocument) {

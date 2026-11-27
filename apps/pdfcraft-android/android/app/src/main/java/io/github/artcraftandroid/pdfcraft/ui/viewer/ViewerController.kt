@@ -40,7 +40,7 @@ enum class ViewerSheet { None, More, ViewSettings, Attachments, Bookmarks, Comme
 
 /**
  * The viewer's own state for one document, beside the page view ([ViewerState]): whether the
- * bars show, the active tool, the open sheet, search, Night Mode, and when the page indicator last
+ * bars show, the active tool, the open sheet, search, page colors, and when the page indicator last
  * had reason to show.
  */
 @Stable
@@ -64,8 +64,7 @@ class ViewerController {
     /** Find is open in the top bar. */
     var searching by mutableStateOf(false)
 
-    /** Pages drawn as inverted greyscale (View settings ▸ Night Mode). */
-    var nightMode by mutableStateOf(false)
+    var pageColors by mutableStateOf(PageColors.Original)
 
     /** Uptime (ms) of the last scroll or zoom: the scrubber and page pill show for a while after it. */
     var lastMoved by mutableLongStateOf(0L)

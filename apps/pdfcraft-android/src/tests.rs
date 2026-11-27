@@ -52,6 +52,68 @@ fn renders_a_page_and_a_tile() {
     assert_eq!((turned.width, turned.height), (396, 306));
 }
 
+/// An original test page with a black vector mark and a red raster image on white paper.
+fn color_pdf() -> String {
+    let marks = "0 g 10 10 20 20 re f q 20 0 0 20 40 10 cm /Im0 Do Q";
+    let contents = format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len());
+    let sample = "FF0000>";
+    let image = format!(
+        "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{sample}\nendstream",
+        sample.len()
+    );
+    write_test_pdf(
+        "color.pdf",
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 40] /Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >>",
+            &contents,
+            &image,
+        ],
+    )
+}
+
+#[test]
+fn viewer_colors_keep_images_only_in_the_requested_mode() {
+    let session = MobileSession::new();
+    let path = color_pdf();
+    let source = std::fs::read(&path).unwrap();
+    let doc = session.open(path.clone(), None).unwrap().id;
+    let view = |mode, tile| session.render_view_page(doc, 0, 1.0, tile, mode).unwrap();
+    let original = session.render_page(doc, 0, 1.0, None).unwrap();
+    let pixel = |img: &RenderedImage, x: usize, y: usize| {
+        let i = (y * img.width as usize + x) * 4;
+        <[u8; 4]>::try_from(&img.rgba[i..i + 4]).unwrap()
+    };
+    let paper = pixel(&original, 5, 20);
+    let ink = pixel(&original, 20, 20);
+    let photo = pixel(&original, 50, 20);
+    assert!(paper[0] > ink[0]);
+    assert_eq!(photo, [255, 0, 0, 255]);
+
+    let preserved = view(PageColor::KeepImages, None);
+    assert_eq!(pixel(&preserved, 5, 20), ink);
+    assert_eq!(pixel(&preserved, 20, 20), paper);
+    assert_eq!(pixel(&preserved, 50, 20), photo);
+
+    let inverted = view(PageColor::InvertAll, None);
+    assert_eq!(inverted.rgba.len(), original.rgba.len());
+    for (color, inverse) in original.rgba.as_chunks::<4>().0.iter().zip(inverted.rgba.as_chunks::<4>().0) {
+        assert_eq!(*inverse, [255 - color[0], 255 - color[1], 255 - color[2], color[3]]);
+    }
+
+    // Rendering different modes back to back must also work on zoom tiles and output rasters.
+    let tile = Some(TileRect { x: 4, y: 10, width: 55, height: 20 });
+    let preserved_tile = view(PageColor::KeepImages, tile);
+    assert_eq!(pixel(&preserved_tile, 1, 10), ink);
+    assert_eq!(pixel(&preserved_tile, 16, 10), paper);
+    assert_eq!(pixel(&preserved_tile, 46, 10), photo);
+    assert_eq!(pixel(&view(PageColor::InvertAll, tile), 46, 10), pixel(&inverted, 50, 20));
+    assert_eq!(session.render_page(doc, 0, 1.0, None).unwrap().rgba, original.rgba);
+    assert!(!session.document(doc).unwrap().dirty);
+    assert_eq!(std::fs::read(path).unwrap(), source);
+}
+
 #[test]
 fn refuses_bad_render_requests() {
     let s = MobileSession::new();
@@ -316,6 +378,10 @@ fn attachments_pdf() -> String {
         "<< /Type /Filespec /F (data.csv) /EF << /F 9 0 R >> >>",
         "<< /Type /EmbeddedFile /Length 3 >>\nstream\na,b\nendstream",
     ];
+    write_test_pdf("attachments.pdf", &objects)
+}
+
+fn write_test_pdf(filename: &str, objects: &[&str]) -> String {
     let mut pdf = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
@@ -328,7 +394,7 @@ fn attachments_pdf() -> String {
         pdf.push_str(&format!("{o:010} 00000 n \n"));
     }
     pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
-    let path = scratch().join("attachments.pdf");
+    let path = scratch().join(filename);
     std::fs::write(&path, pdf).unwrap();
     path.to_string_lossy().into_owned()
 }

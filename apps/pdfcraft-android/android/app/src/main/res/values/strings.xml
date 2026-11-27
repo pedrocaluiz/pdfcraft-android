@@ -1227,4 +1227,8 @@
     <string name="service_action_forward">Forward 15 seconds</string>
     <!-- Translator note: notification button that stops reading aloud -->
     <string name="service_action_stop">Stop</string>
+    <string name="viewer_color_title">Page colors</string>
+    <string name="viewer_color_original">Original</string>
+    <string name="viewer_color_invert_all">Invert all colors</string>
+    <string name="viewer_color_keep_images">Invert colors, keep images</string>
 </resources>

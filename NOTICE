@@ -60,3 +60,12 @@ Required notices:
 Vendored (vendor/, patched; see vendor/README.md):
 - hayro 0.7.1 — Apache-2.0 OR MIT, Copyright the hayro authors (licence files kept in vendor/hayro).
 - hayro-interpret 0.7.0 — Apache-2.0 OR MIT, Copyright the hayro authors (LICENSE-APACHE, LICENSE-MIT kept in vendor/hayro-interpret).
+
+Android offline lookup:
+- The English and Portuguese dictionary tables adapt the Simple English Wiktionary and Portuguese
+  Wiktionary contributors' text from the Kaikki extracts (CC BY-SA 4.0). See
+  apps/pdfcraft-android/dictionary/README.md for the sources and regeneration, and the attribution
+  displayed next to a definition for its original article.
+- The OptimaMT en-pt distribution of Helsinki-NLP's OPUS-MT and Xenova's quantized ONNX export
+  is used without further model changes (CC BY 4.0). ONNX Runtime (MIT) and sentencepiece-rs
+  (Apache-2.0) provide inference and tokenization. See apps/pdfcraft-android/translation/README.md.

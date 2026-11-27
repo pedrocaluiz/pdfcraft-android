@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lookup_preferences">Ao segurar o texto</string>
+    <string name="lookup_title">Consultar texto</string>
+    <string name="lookup_translate">Traduzir</string>
+    <string name="lookup_dictionary">Dicionário</string>
+    <string name="lookup_language_pair">A tradução de inglês para português brasileiro funciona offline.</string>
+    <string name="lookup_working">Traduzindo no aparelho…</string>
+    <string name="lookup_searching">Consultando a seleção…</string>
+    <string name="lookup_select_text">Selecione um texto para consultar.</string>
+    <string name="lookup_too_long">Selecione até 2.000 caracteres.</string>
+    <string name="lookup_no_definition">Nenhuma entrada no dicionário. Tente uma palavra ou selecione Traduzir.</string>
+    <string name="lookup_failed">Não foi possível concluir a consulta.</string>
+    <string name="lookup_memory">O aparelho ficou sem memória durante a tradução.</string>
+    <string name="lookup_copy_result">Copiar resultado</string>
+    <string name="lookup_retry">Tentar novamente</string>
+</resources>

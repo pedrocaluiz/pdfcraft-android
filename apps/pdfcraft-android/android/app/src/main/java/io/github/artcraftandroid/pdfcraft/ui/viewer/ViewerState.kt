@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import io.github.artcraftandroid.pdfcraft.core.PageColor
 import io.github.artcraftandroid.pdfcraft.core.TileRect
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -276,27 +277,27 @@ class ViewerState(pages: List<PageSize>) {
      * What to render for the current view, most wanted first: the visible pages whole, the tiles
      * of the visible area at the current zoom level when zoomed in, then the pages around.
      */
-    fun requests(gen: Long, maxScale: Float): List<ImageRequest> {
+    fun requests(gen: Long, maxScale: Float, colors: PageColor = PageColor.ORIGINAL): List<ImageRequest> {
         if (viewW <= 0f || pages.isEmpty()) return emptyList()
         val out = ArrayList<ImageRequest>()
         val visible = visiblePages()
-        for (i in visible) out.add(baseRequest(i, gen, maxScale))
+        for (i in visible) out.add(baseRequest(i, gen, maxScale, colors))
         val level = detailLevel()
         if (level > 0) {
-            for (i in visible) tilesFor(i, gen, level, maxScale, out)
+            for (i in visible) tilesFor(i, gen, level, maxScale, colors, out)
         }
         val around = visiblePages(if (zoom < LOWRES_BELOW) 0.5f else 1.5f)
-        for (i in around) if (i !in visible) out.add(baseRequest(i, gen, maxScale))
+        for (i in around) if (i !in visible) out.add(baseRequest(i, gen, maxScale, colors))
         return out
     }
 
     /** Zoomed far out, whole pages are drawn from half-scale renders ([LOWRES_LEVEL]); many fit on screen. */
     fun baseLevel(): Int = if (zoom < LOWRES_BELOW) LOWRES_LEVEL else 0
 
-    private fun baseRequest(i: Int, gen: Long, maxScale: Float): ImageRequest {
+    private fun baseRequest(i: Int, gen: Long, maxScale: Float, colors: PageColor): ImageRequest {
         val level = baseLevel()
         val factor = if (level == LOWRES_LEVEL) 0.5f else 1f
-        return ImageRequest(ImageKey(i, gen, level), min(layout.scaleOf(i) * factor, maxScale), null)
+        return ImageRequest(ImageKey(i, gen, level, colors = colors), min(layout.scaleOf(i) * factor, maxScale), null)
     }
 
     /** 0 at about zoom 1; then one level per half octave of zoom. */
@@ -305,7 +306,7 @@ class ViewerState(pages: List<PageSize>) {
     /** The render scale (pixels per point) of tiles at [level] on page [i]. */
     fun levelScale(i: Int, level: Int, maxScale: Float): Float = min(layout.scaleOf(i) * LEVEL_STEP.pow(level), maxScale)
 
-    private fun tilesFor(i: Int, gen: Long, level: Int, maxScale: Float, out: MutableList<ImageRequest>) {
+    private fun tilesFor(i: Int, gen: Long, level: Int, maxScale: Float, colors: PageColor, out: MutableList<ImageRequest>) {
         val s = levelScale(i, level, maxScale)
         val page = pages[i]
         val pw = ceil(page.width * s).toInt()
@@ -326,7 +327,7 @@ class ViewerState(pages: List<PageSize>) {
                 val w = min(TILE, pw - x)
                 val h = min(TILE, ph - y)
                 if (w <= 0 || h <= 0) continue
-                out.add(ImageRequest(ImageKey(i, gen, level, ty * cols + tx), s, TileRect(x.toUInt(), y.toUInt(), w.toUInt(), h.toUInt())))
+                out.add(ImageRequest(ImageKey(i, gen, level, ty * cols + tx, colors), s, TileRect(x.toUInt(), y.toUInt(), w.toUInt(), h.toUInt())))
             }
         }
     }

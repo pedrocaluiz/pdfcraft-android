@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lookup_preferences">Long press on text</string>
+    <string name="lookup_title">Look up text</string>
+    <string name="lookup_translate">Translate</string>
+    <string name="lookup_dictionary">Dictionary</string>
+    <string name="lookup_language_pair">Translation from English to Brazilian Portuguese works offline.</string>
+    <string name="lookup_working">Translating on device…</string>
+    <string name="lookup_searching">Looking up the selection…</string>
+    <string name="lookup_select_text">Select text to look up.</string>
+    <string name="lookup_too_long">Select up to 2,000 characters.</string>
+    <string name="lookup_no_definition">No dictionary entry. Try one word or choose Translate.</string>
+    <string name="lookup_failed">The lookup could not finish.</string>
+    <string name="lookup_memory">The device ran out of memory while translating.</string>
+    <string name="lookup_copy_result">Copy result</string>
+    <string name="lookup_retry">Try again</string>
+</resources>

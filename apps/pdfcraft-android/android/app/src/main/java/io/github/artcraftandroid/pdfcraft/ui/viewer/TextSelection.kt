@@ -30,9 +30,14 @@ class TextSelectionState(private val engine: Engine, private val doc: ULong, pri
     /** The glyph the selection started from, which stays put while the other handle moves. */
     private var anchor = 0
 
-    /** Select the word at [p]; false when there is no text there. */
-    suspend fun selectWordAt(p: PagePoint, slopPoints: Float): Boolean {
-        val range = withContext(engine.commands) { engine.session.wordAt(doc, p.page.toUInt(), p.x, p.y, slopPoints) } ?: return false
+    /** Select the word at [p], optionally extending it to the held finger's end point. */
+    suspend fun selectWordAt(p: PagePoint, slopPoints: Float, end: PagePoint? = null): Boolean {
+        val range = withContext(engine.commands) {
+            val session = engine.session
+            val word = session.wordAt(doc, p.page.toUInt(), p.x, p.y, slopPoints) ?: return@withContext null
+            val glyph = end?.takeIf { it.page == p.page }?.let { session.nearestGlyph(doc, word.page, it.x, it.y) }
+            if (glyph == null) word else TextRange(word.page, minOf(word.start, glyph), maxOf(word.end, glyph + 1u))
+        } ?: return false
         anchor = range.start.toInt()
         show(range)
         return true

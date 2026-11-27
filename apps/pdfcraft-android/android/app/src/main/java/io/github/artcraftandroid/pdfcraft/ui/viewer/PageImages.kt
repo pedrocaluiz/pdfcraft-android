@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import io.github.artcraftandroid.pdfcraft.core.PageColor
 import io.github.artcraftandroid.pdfcraft.core.TileRect
 import io.github.artcraftandroid.pdfcraft.engine.Engine
 import io.github.artcraftandroid.pdfcraft.engine.toBitmap
@@ -20,7 +21,7 @@ import kotlinx.coroutines.withContext
  * What to draw: a whole page at the zoom-1 scale ([tile] null), or one tile of it at a deeper
  * zoom level. [gen] is the document's edit generation, so an edit asks for new pixels.
  */
-data class ImageKey(val page: Int, val gen: Long, val level: Int, val tile: Int = -1) {
+data class ImageKey(val page: Int, val gen: Long, val level: Int, val tile: Int = -1, val colors: PageColor = PageColor.ORIGINAL) {
     val isBase get() = tile < 0
 }
 
@@ -48,7 +49,7 @@ class PageImages(
 ) {
     private val lock = Any()
     private val cache = LinkedHashMap<ImageKey, PageImage>(64, 0.75f, true)
-    private val fallback = HashMap<Int, PageImage>()
+    private val fallback = HashMap<Pair<Int, PageColor>, PageImage>()
     private var wanted: List<ImageRequest> = emptyList()
     private val inFlight = HashSet<ImageKey>()
     private val failed = HashSet<ImageKey>()
@@ -80,8 +81,8 @@ class PageImages(
 
     fun get(key: ImageKey): PageImage? = synchronized(lock) { cache[key] }
 
-    /** The newest whole-page image of [page], whatever its generation. */
-    fun latestBase(page: Int): PageImage? = synchronized(lock) { fallback[page] }
+    /** The newest whole-page image of [page] in these colors, whatever its generation. */
+    fun latestBase(page: Int, colors: PageColor): PageImage? = synchronized(lock) { fallback[page to colors] }
 
     /** Forget everything (the document was replaced). */
     fun clear() = synchronized(lock) {
@@ -119,7 +120,7 @@ class PageImages(
             }
             val image = try {
                 withContext(engine.renders) {
-                    val img = engine.session.renderPage(doc, r.key.page.toUInt(), r.scale, r.tile)
+                    val img = engine.session.renderViewPage(doc, r.key.page.toUInt(), r.scale, r.tile, r.key.colors)
                     PageImage(r.key, img.toBitmap().asImageBitmap(), r.scale, r.tile?.x?.toInt() ?: 0, r.tile?.y?.toInt() ?: 0)
                 }
             } catch (e: Exception) {
@@ -134,8 +135,9 @@ class PageImages(
                     cache.put(r.key, image)?.let { bytes -= it.bytes }
                     bytes += image.bytes
                     if (r.key.isBase) {
-                        val old = fallback[r.key.page]
-                        if (old == null || old.key.gen <= r.key.gen) fallback[r.key.page] = image
+                        val slot = r.key.page to r.key.colors
+                        val old = fallback[slot]
+                        if (old == null || old.key.gen <= r.key.gen) fallback[slot] = image
                     }
                     evict()
                 }
@@ -156,7 +158,8 @@ class PageImages(
             if (e.key in keep) continue
             bytes -= e.value.bytes
             it.remove()
-            if (fallback[e.key.page]?.key == e.key) fallback.remove(e.key.page)
+            val slot = e.key.page to e.key.colors
+            if (fallback[slot]?.key == e.key) fallback.remove(slot)
         }
     }
 }

@@ -81,7 +81,6 @@ fun PagesScreen(vm: AppViewModel, doc: OpenDocument, onClose: () -> Unit) {
     val c = pdfColors
     val organizing = vm.organizing
     val selected = remember { mutableStateMapOf<Int, Boolean>() }
-    val thumbs = remember(doc.info.generation) { mutableStateMapOf<Int, ImageBitmap>() }
     var insertMenu by remember { mutableStateOf(false) }
     val landscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val columns = if (landscape) 4 else 2
@@ -90,6 +89,8 @@ fun PagesScreen(vm: AppViewModel, doc: OpenDocument, onClose: () -> Unit) {
     var dragFrom by remember { mutableStateOf<Int?>(null) }
     var dragTo by remember { mutableStateOf<Int?>(null) }
     val exporting = vm.imageExport
+    val colors = if (organizing || exporting != null) PageColors.Original else doc.controller.pageColors
+    val thumbs = remember(doc.info.generation, colors.raster) { mutableStateMapOf<Int, ImageBitmap>() }
     fun close() {
         vm.organizing = false
         vm.imageExport = null
@@ -156,11 +157,11 @@ fun PagesScreen(vm: AppViewModel, doc: OpenDocument, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
             ) {
                 itemsIndexed(doc.info.pages, key = { i, _ -> "${doc.info.generation}-$i" }) { i, p ->
-                    LaunchedEffect(i, doc.info.generation) {
+                    LaunchedEffect(i, doc.info.generation, colors.raster) {
                         if (thumbs[i] == null) {
                             val eng = vm.engine ?: return@LaunchedEffect
                             val scale = 300f / maxOf(p.width, p.height).coerceAtLeast(1f)
-                            val img = runCatching { withContext(eng.thumbnails) { eng.session.renderPage(doc.id, i.toUInt(), scale, null).toBitmap().asImageBitmap() } }.getOrNull()
+                            val img = runCatching { withContext(eng.thumbnails) { eng.session.renderViewPage(doc.id, i.toUInt(), scale, null, colors.raster).toBitmap().asImageBitmap() } }.getOrNull()
                             if (img != null) thumbs[i] = img
                         }
                     }
@@ -229,8 +230,8 @@ fun PagesScreen(vm: AppViewModel, doc: OpenDocument, onClose: () -> Unit) {
                             val ratio = (p.width / p.height.coerceAtLeast(1f)).coerceIn(0.2f, 5f)
                             // fitted into 100 x 116 dp, keeping the page's shape
                             val w = if (ratio > 100f / 116f) 100.dp else 116.dp * ratio
-                            Box(Modifier.size(w, w / ratio).background(Color.White)) {
-                                thumbs[i]?.let { Image(it, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                            Box(Modifier.size(w, w / ratio).background(if (colors.darkPaper) Color.Black else Color.White)) {
+                                thumbs[i]?.let { Image(it, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit, colorFilter = colors.filter) }
                             }
                             if (organizing) {
                                 Box(

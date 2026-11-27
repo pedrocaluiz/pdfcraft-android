@@ -19,10 +19,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pdfcraft_automation::{Automation, Content, ToolError};
 use pdfcraft_engine::{DocId, Document};
-use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, Tile};
+use pdfcraft_render::{OpenError, PageRenderer, PageText, ReadingColors, RenderConfig, RenderRequest, RequestKind, Tile};
 use serde_json::{Value, json};
 
 uniffi::setup_scaffolding!();
+
+mod dictionary;
+mod lookup;
+mod translation;
 
 #[cfg(test)]
 mod tests;
@@ -133,6 +137,16 @@ pub struct RenderedImage {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+/// Page colors for reading. Output renders always use the original document colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PageColor {
+    Original,
+    /// Complement each color channel, including inside images.
+    InvertAll,
+    /// Use white-on-black reading colors for text and line art, preserving images.
+    KeepImages,
 }
 
 /// A tool of the headless tool table, for the UI's "run anything" paths and diagnostics.
@@ -414,8 +428,21 @@ fn rgb(c: [f32; 3]) -> u32 {
 /// How many idle renderers a document keeps (a page view and its thumbnails can render at once).
 const RENDERERS_PER_DOC: usize = 3;
 
-/// The documents' idle renderers: the bytes they render, and the renderers themselves.
-type RendererCache = HashMap<u64, (Arc<Vec<u8>>, Vec<PageRenderer>)>;
+/// Render options that can differ for the same document bytes. Pixel-only inversion
+/// shares the original renderer because it runs after rasterization.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RendererLook {
+    reading_colors: ReadingColors,
+    hide_comments: bool,
+}
+
+/// The documents' idle renderers: the bytes they render, and the renderers by appearance.
+struct IdleRenderers {
+    bytes: Arc<Vec<u8>>,
+    renderers: Vec<(RendererLook, PageRenderer)>,
+}
+
+type RendererCache = HashMap<u64, IdleRenderers>;
 
 /// A document's text layers: the bytes they were taken from, a renderer to extract more, and one
 /// slot per page.
@@ -448,27 +475,26 @@ impl MobileSession {
         Ok(first_json(out))
     }
 
-    /// An idle renderer for `bytes`, or a new one.
-    fn take_renderer(&self, doc: u64, bytes: &Arc<Vec<u8>>, config: RenderConfig) -> PageRenderer {
+    /// An idle renderer for these bytes and render options, or a new one.
+    fn take_renderer(&self, doc: u64, bytes: &Arc<Vec<u8>>, look: RendererLook, config: RenderConfig) -> PageRenderer {
         let mut cache = self.cache();
-        match cache.get_mut(&doc) {
-            Some((b, idle)) if Arc::ptr_eq(b, bytes) => idle.pop(),
-            _ => None,
+        let entry = cache.entry(doc).or_insert_with(|| IdleRenderers { bytes: bytes.clone(), renderers: Vec::new() });
+        if !Arc::ptr_eq(&entry.bytes, bytes) {
+            entry.bytes = bytes.clone();
+            entry.renderers.clear();
         }
-        .unwrap_or_else(|| PageRenderer::new(bytes.clone(), config))
+        let idle = &mut entry.renderers;
+        idle.iter().rposition(|(cached, _)| *cached == look).map(|i| idle.remove(i).1).unwrap_or_else(|| PageRenderer::new(bytes.clone(), config))
     }
 
-    /// Give a renderer back for the next render, unless the document has changed since.
-    fn return_renderer(&self, doc: u64, bytes: &Arc<Vec<u8>>, renderer: PageRenderer) {
+    /// Give a renderer back for the next render if the cached document is still current.
+    fn return_renderer(&self, doc: u64, bytes: &Arc<Vec<u8>>, look: RendererLook, renderer: PageRenderer) {
         let mut cache = self.cache();
-        let entry = cache.entry(doc).or_insert_with(|| (bytes.clone(), Vec::new()));
-        if !Arc::ptr_eq(&entry.0, bytes) {
-            // the renderers of an older version of the document are no use any more
-            *entry = (bytes.clone(), Vec::new());
+        let Some(entry) = cache.get_mut(&doc).filter(|entry| Arc::ptr_eq(&entry.bytes, bytes)) else { return };
+        if entry.renderers.len() == RENDERERS_PER_DOC {
+            entry.renderers.remove(0);
         }
-        if entry.1.len() < RENDERERS_PER_DOC {
-            entry.1.push(renderer);
-        }
+        entry.renderers.push((look, renderer));
     }
 
     fn with_doc<T>(&self, doc: u64, f: impl FnOnce(&Document) -> T) -> Result<T, MobileError> {
@@ -577,6 +603,11 @@ impl MobileSession {
     /// result stays within the renderer's size limits. Sticky notes are left out: the app draws
     /// them as icons of its own.
     pub fn render_page(&self, doc: u64, page: u32, scale: f32, tile: Option<TileRect>) -> Result<RenderedImage, MobileError> {
+        self.render_view_page(doc, page, scale, tile, PageColor::Original)
+    }
+
+    /// Draw a page or zoom tile in the selected viewer colors.
+    pub fn render_view_page(&self, doc: u64, page: u32, scale: f32, tile: Option<TileRect>, colors: PageColor) -> Result<RenderedImage, MobileError> {
         if !(scale.is_finite() && scale > 0.0) {
             return Err(MobileError::Render(format!("the scale must be a positive number, not {scale}")));
         }
@@ -586,6 +617,7 @@ impl MobileSession {
                 password: d.password.as_deref().map(Arc::from),
                 hide_comments: d.comments_hidden(),
                 hide_notes: true,
+                reading_colors: if colors == PageColor::KeepImages { ReadingColors::WHITE_ON_BLACK } else { ReadingColors::default() },
                 ..RenderConfig::default()
             };
             (d.display.clone(), config, d.info.pages.len())
@@ -594,14 +626,24 @@ impl MobileSession {
         if index >= pages {
             return Err(MobileError::Render(format!("page {} is out of range: the document has {pages} pages", index.saturating_add(1))));
         }
-        let mut renderer = self.take_renderer(doc, &bytes, config);
+        let look = RendererLook { reading_colors: config.reading_colors, hide_comments: config.hide_comments };
+        let mut renderer = self.take_renderer(doc, &bytes, look, config);
         let tile = tile.map(|t| Tile { x: t.x, y: t.y, w: t.width, h: t.height });
         let out = renderer.render(RenderRequest { page: index, kind: RequestKind::Pixels, tile, scale, tag: 0, preview: false });
-        self.return_renderer(doc, &bytes, renderer);
+        self.return_renderer(doc, &bytes, look, renderer);
         if let Some(e) = out.error {
             return Err(MobileError::Render(format!("page {} could not be drawn: {e}", index.saturating_add(1))));
         }
-        Ok(RenderedImage { width: out.width, height: out.height, rgba: out.rgba.to_vec() })
+        let mut rgba = out.rgba.to_vec();
+        if colors == PageColor::InvertAll {
+            for [red, green, blue, alpha] in rgba.as_chunks_mut::<4>().0 {
+                for channel in [red, green, blue] {
+                    // With premultiplied RGB, the channel's maximum is alpha.
+                    *channel = alpha.saturating_sub(*channel);
+                }
+            }
+        }
+        Ok(RenderedImage { width: out.width, height: out.height, rgba })
     }
 
     /// Run tool `name` with JSON arguments (`""` = none) and return its JSON result: the tools and

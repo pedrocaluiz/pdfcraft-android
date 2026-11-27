@@ -225,6 +225,12 @@ PdfCraft for Android is in beta.
 
 <br>
 
+## Reading additions in this fork
+
+- **View settings** offers full-color inversion and inversion that preserves images, alongside the community viewer's existing modes.
+- Hold a word or hold and drag to select a passage. Lift your finger to open **Translate** or **Dictionary**, depending on **Preferences → Long press on text**. The sheet can switch actions for the current selection.
+- Translation runs offline from English to Brazilian Portuguese. The local dictionary contains English and Portuguese entries. The first build downloads and verifies the translation assets; the APK contains the models. [Translation credits](apps/pdfcraft-android/translation/README.md) · [Dictionary credits](apps/pdfcraft-android/dictionary/README.md)
+
 ## Building Instructions
 *One Gradle command builds the whole app: it compiles the Rust engine with [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) and generates the Kotlin bindings.*
 
