@@ -297,4 +297,29 @@ class ViewerGeometryTest {
             java.util.Locale.setDefault(before)
         }
     }
+    @Test
+    fun horizontalLockKeepsTheZoomedColumnWhileVerticalDragStillMoves() {
+        val s = state(List(4) { letter })
+        s.zoomBy(2f, Offset(540f, 500f))
+        val x = s.scrollX
+        val y = s.scrollY
+        s.horizontalScrollLocked = true
+        s.scrollBy(-100f, -180f)
+        assertEquals(x, s.scrollX, 0.01f)
+        assertTrue(s.scrollY > y)
+        s.horizontalScrollLocked = false
+        s.scrollBy(-100f, 0f)
+        assertTrue(s.scrollX > x)
+    }
+
+    @Test
+    fun singlePageLockTurnsOnVerticalSwipesAndIgnoresSidewaysSwipes() {
+        val s = state(List(4) { letter })
+        s.switchMode(PageMode.SinglePage)
+        s.horizontalScrollLocked = true
+        assertTrue(s.settleLockedPageSwipe(Offset(-280f, -25f), 100f))
+        assertEquals(0, s.currentPage)
+        assertTrue(s.settleLockedPageSwipe(Offset(-30f, -280f), 100f))
+        assertEquals(1, s.currentPage)
+    }
 }

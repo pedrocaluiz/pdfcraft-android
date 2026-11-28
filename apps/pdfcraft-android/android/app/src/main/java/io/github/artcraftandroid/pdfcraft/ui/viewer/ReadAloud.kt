@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -55,10 +56,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,14 +126,25 @@ class ReadAloud(
         private set
 
     /** The languages the phone's voice can read, by name. */
-    fun languages(): List<Locale> = runCatching { tts.availableLanguages.orEmpty().sortedBy { it.getDisplayName(Locale.getDefault()) } }.getOrDefault(emptyList())
+    fun languages(): List<Locale> = if (ready) {
+        runCatching { tts.availableLanguages.orEmpty().sortedBy { it.getDisplayName(Locale.getDefault()) } }.getOrDefault(emptyList())
+    } else emptyList()
 
     /** Read in [locale] from now on (remembered), going on from where the voice is. */
-    fun chooseLanguage(locale: Locale) {
-        language = locale
-        tts.language = locale
+    fun chooseLanguage(locale: Locale): Boolean {
+        if (!applyLanguage(locale)) return false
+        problem = null
         prefs(prefsCtx).edit().putString("lang", locale.toLanguageTag()).apply()
         if (playing) speakCurrent()
+        return true
+    }
+
+    private fun applyLanguage(locale: Locale): Boolean {
+        if (!ready || stopped) return false
+        val minimum = if (locale == BRAZILIAN_PORTUGUESE) TextToSpeech.LANG_COUNTRY_AVAILABLE else TextToSpeech.LANG_AVAILABLE
+        if (tts.isLanguageAvailable(locale) < minimum || tts.setLanguage(locale) < minimum) return false
+        language = locale
+        return true
     }
 
     /** The lines of the paragraph being read and of its current word (points, flattened x0, y0, x1, y1). */
@@ -144,22 +159,26 @@ class ReadAloud(
     /** Where in the current paragraph the voice is (characters), and where its utterance began. */
     private var offset = 0
     private var base = 0
-    private var ready = false
+    var ready by mutableStateOf(false)
+        private set
+    private var stopped = false
+    private var playWhenReady = true
 
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         scope.launch {
+            if (stopped) return@launch
             if (status != TextToSpeech.SUCCESS) {
                 problem = text(R.string.read_aloud_no_voice)
                 return@launch
             }
             ready = true
-            // the language chosen before (Voice), else the phone's
-            tts.language = prefs(prefsCtx).getString("lang", null)?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
-            language = tts.language ?: Locale.getDefault()
+            val requested = prefs(prefsCtx).getString("lang", null)?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+            if (!applyLanguage(requested)) problem = text(R.string.read_aloud_language_unavailable)
             tts.setSpeechRate(speed)
             loadPage(page)
+            if (stopped) return@launch
             placeStart()
-            play()
+            if (playWhenReady) play()
         }
     }
 
@@ -205,7 +224,7 @@ class ReadAloud(
         index = 0
         offset = 0
         blocks = withContext(Dispatchers.Default) { runCatching { engine.session.readingBlocks(doc.id, p.toUInt()) }.getOrDefault(emptyList()) }
-        if (doc.viewer.currentPage != p) doc.viewer.goToPage(p)
+        if (!stopped && doc.viewer.currentPage != p) doc.viewer.goToPage(p)
     }
 
     /** Move to the selection's word, or to where a stopped reading was, within the loaded page. */
@@ -244,6 +263,7 @@ class ReadAloud(
     }
 
     private fun speakCurrent() {
+        if (!playing || stopped) return
         val block = blocks.getOrNull(index) ?: return
         base = offset.coerceIn(0, block.text.length)
         scope.launch {
@@ -273,7 +293,8 @@ class ReadAloud(
     }
 
     fun play() {
-        if (!ready) return
+        playWhenReady = true
+        if (!ready || stopped || problem != null) return
         if (finished) {
             finished = false
             scope.launch {
@@ -288,6 +309,7 @@ class ReadAloud(
     }
 
     fun pause() {
+        playWhenReady = false
         playing = false
         tts.stop()
     }
@@ -360,6 +382,8 @@ class ReadAloud(
     }
 
     fun stop() {
+        if (stopped) return
+        stopped = true
         playing = false
         // keep the place for next time (the reference offers to resume); a finished reading starts
         // over at the beginning next time, as the reference's does
@@ -424,6 +448,11 @@ class ReadAloud(
     }
 }
 
+private val BRAZILIAN_PORTUGUESE = Locale.forLanguageTag("pt-BR")
+
+internal fun paragraphStart(blocks: List<ReadingBlock>, word: TextRange): UInt? =
+    blocks.firstOrNull { it.range.page == word.page && word.start >= it.range.start && word.start < it.range.end }?.range?.start
+
 /** "1.0x", "1.25x": the speed as the player shows it. */
 internal fun speedLabel(s: Float): String = if (s * 10f % 1f == 0f) "%.1fx".format(Locale.US, s) else "%.2fx".format(Locale.US, s)
 
@@ -448,12 +477,40 @@ fun DrawScope.drawReadAloud(doc: OpenDocument, r: ReadAloud) {
  * seconds, and the speed.
  */
 @Composable
-fun BoxScope.ReadAloudBar(vm: io.github.artcraftandroid.pdfcraft.ui.AppViewModel, doc: OpenDocument, r: ReadAloud) {
+fun BoxScope.ReadAloudBar(
+    vm: io.github.artcraftandroid.pdfcraft.ui.AppViewModel,
+    doc: OpenDocument,
+    r: ReadAloud,
+    choosingParagraph: Boolean,
+    onChooseParagraph: () -> Unit,
+    onCancelParagraph: () -> Unit,
+    onHeightChanged: (Int) -> Unit,
+) {
     val c = pdfColors
+    val context = LocalContext.current
     var speeds by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    var voices by remember { mutableStateOf(false) }
     val openPlayer = stringResource(R.string.read_aloud_open_player)
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.surface)) {
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.surface).onSizeChanged { onHeightChanged(it.height) }) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (choosingParagraph) {
+                Text(
+                    stringResource(R.string.read_aloud_tap_paragraph),
+                    color = c.label,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f).padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                TextButton(onClick = onCancelParagraph) { Text(stringResource(R.string.common_cancel), color = c.toolAccent) }
+            } else {
+                TextButton(onClick = onChooseParagraph, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.read_aloud_choose_paragraph), color = c.toolAccent)
+                }
+                TextButton(onClick = { voices = true }) {
+                    Text(stringResource(R.string.read_aloud_language), color = c.toolAccent)
+                }
+            }
+        }
         ProgressTrack(r.progress, Modifier.fillMaxWidth().height(6.dp))
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.divider))
         Row(
@@ -468,7 +525,11 @@ fun BoxScope.ReadAloudBar(vm: io.github.artcraftandroid.pdfcraft.ui.AppViewModel
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                 SkipButton(back = true, size = 43.dp) { r.skip(false) }
                 PlayerButton(if (r.playing) LucideIcons.Pause else LucideIcons.Play, stringResource(if (r.playing) R.string.common_pause else if (r.finished) R.string.read_aloud_read_again else R.string.common_play), 43.dp) {
-                    if (r.playing) r.pause() else r.play()
+                    when {
+                        choosingParagraph -> { onCancelParagraph(); if (!r.playing) r.play() }
+                        r.playing -> r.pause()
+                        else -> r.play()
+                    }
                 }
                 SkipButton(back = false, size = 43.dp) { r.skip(true) }
             }
@@ -481,6 +542,10 @@ fun BoxScope.ReadAloudBar(vm: io.github.artcraftandroid.pdfcraft.ui.AppViewModel
         Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(androidx.compose.foundation.layout.WindowInsets.navigationBars).background(c.navBand))
     }
     if (expanded) ReadAloudFull(vm, doc, r) { expanded = false }
+    if (voices) LanguageSheet(r, onVoiceSettings = {
+        voices = false
+        openVoiceSettings(context)
+    }) { voices = false }
 }
 
 /** The progress track: the part read in the accent blue, the rest grey, rounded ends. */
@@ -613,29 +678,57 @@ private fun ReadAloudFull(vm: io.github.artcraftandroid.pdfcraft.ui.AppViewModel
     }
     if (voices) LanguageSheet(r, onVoiceSettings = {
         voices = false
-        runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        openVoiceSettings(context)
     }) { voices = false }
     }
 }
 
-/** Choose the language to read in: the ones the phone's voice has, then its voice settings. */
+private fun openVoiceSettings(context: Context) {
+    runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** Offer the two common choices first, then other languages installed on the device. */
 @Composable
 private fun LanguageSheet(r: ReadAloud, onVoiceSettings: () -> Unit, onDismiss: () -> Unit) {
     val c = pdfColors
-    val langs = remember { r.languages() }
-    // opened at the language in use (a couple of rows above it showing)
-    val current = remember(langs, r.language) { languageIndex(langs, r.language) }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (current - 2).coerceAtLeast(0))
-    io.github.artcraftandroid.pdfcraft.ui.PdfSheet(onDismiss = onDismiss, dim = true) {
+    var unavailable by remember { mutableStateOf(false) }
+    val langs = remember(r, r.ready) {
+        r.languages().filterNot { it == BRAZILIAN_PORTUGUESE || it == Locale.ENGLISH || it == Locale.US }
+    }
+    fun choose(locale: Locale) {
+        if (r.chooseLanguage(locale)) onDismiss() else unavailable = true
+    }
+
+    PdfSheet(onDismiss = onDismiss, dim = true) {
         io.github.artcraftandroid.pdfcraft.ui.SheetTitle(stringResource(R.string.read_aloud_choose_language))
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false)) {
+            item {
+                io.github.artcraftandroid.pdfcraft.ui.SheetRow(
+                    null, stringResource(R.string.read_aloud_portuguese_brazil),
+                    { choose(BRAZILIAN_PORTUGUESE) }, checked = r.language == BRAZILIAN_PORTUGUESE,
+                )
+            }
+            item {
+                io.github.artcraftandroid.pdfcraft.ui.SheetRow(
+                    null, stringResource(R.string.read_aloud_english),
+                    { choose(Locale.ENGLISH) }, checked = languageIndex(listOf(Locale.ENGLISH), r.language) == 0,
+                )
+            }
+            if (unavailable) item {
+                Text(
+                    stringResource(R.string.read_aloud_language_unavailable),
+                    color = c.textSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            item {
+                io.github.artcraftandroid.pdfcraft.ui.SheetRow(LucideIcons.Settings, stringResource(R.string.read_aloud_voice_settings), onVoiceSettings)
+            }
             items(langs.size) { i ->
                 val l = langs[i]
-                io.github.artcraftandroid.pdfcraft.ui.SheetRow(null, l.getDisplayName(Locale.getDefault()), { r.chooseLanguage(l); onDismiss() }, checked = i == current)
+                io.github.artcraftandroid.pdfcraft.ui.SheetRow(null, l.getDisplayName(Locale.getDefault()), { choose(l) }, checked = l == r.language)
             }
         }
-        io.github.artcraftandroid.pdfcraft.ui.SheetRow(LucideIcons.Settings, stringResource(R.string.read_aloud_voice_settings), onVoiceSettings)
-        Spacer(Modifier.height(8.dp))
     }
 }
 

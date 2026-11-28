@@ -23,6 +23,7 @@ import androidx.compose.runtime.snapshotFlow
 import io.github.artcraftandroid.pdfcraft.ui.viewer.LinkFlash
 import io.github.artcraftandroid.pdfcraft.ui.viewer.PagePoint
 import io.github.artcraftandroid.pdfcraft.ui.viewer.ReadAloud
+import io.github.artcraftandroid.pdfcraft.ui.viewer.paragraphStart
 import io.github.artcraftandroid.pdfcraft.ui.viewer.PageColors
 import io.github.artcraftandroid.pdfcraft.ui.viewer.ViewerTool
 import kotlinx.coroutines.delay
@@ -234,6 +235,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             loadLinks(eng, doc)
             doc.controller.pageColors = savedPageColors
             doc.viewer.switchMode(savedPageMode, savedSpread)
+            doc.viewer.horizontalScrollLocked = appPrefs.getBoolean("horizontalScrollLocked", false)
             // a file left in Reading Mode reopens in it, unless it was opened for a tool
             readingMode = recent?.reading == true && pendingTool == null
             document = doc
@@ -743,17 +745,18 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         readAloud = ReadAloud(getApplication(), eng, doc, viewModelScope, doc.viewer.currentPage, { readAloud = null }, key)
     }
 
-    /**
-     * While Read aloud is on, a tap on a word moves the reading there, as the reference's does. False
-     * when no word is under [at] (the tap then shows or hides the bars).
-     */
+    /** Start at the beginning of the paragraph containing the tapped word. */
     suspend fun readAloudAt(doc: OpenDocument, at: io.github.artcraftandroid.pdfcraft.ui.viewer.PagePoint, slopPoints: Float): Boolean {
         val current = readAloud ?: return false
         val eng = engine ?: return false
-        val word = withContext(eng.commands) { eng.session.wordAt(doc.id, at.page.toUInt(), at.x, at.y, slopPoints) } ?: return false
+        val page = at.page.toUInt()
+        val start = withContext(eng.commands) {
+            val word = eng.session.wordAt(doc.id, page, at.x, at.y, slopPoints) ?: return@withContext null
+            paragraphStart(eng.session.readingBlocks(doc.id, page), word)
+        } ?: return false
         if (readAloud !== current) return false
         current.stop()
-        readAloud = ReadAloud(getApplication(), eng, doc, viewModelScope, word.page.toInt(), { readAloud = null }, docKey(doc), startGlyph = word.start)
+        readAloud = ReadAloud(getApplication(), eng, doc, viewModelScope, at.page, { readAloud = null }, docKey(doc), startGlyph = start)
         return true
     }
 
@@ -850,6 +853,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Reading Mode (text reflowed to the screen) is showing. Remembered for each file, as the reference does. */
     var readingMode by mutableStateOf(false)
         private set
+
+    fun toggleHorizontalScrollLock(doc: OpenDocument) {
+        doc.viewer.horizontalScrollLocked = !doc.viewer.horizontalScrollLocked
+        appPrefs.edit().putBoolean("horizontalScrollLocked", doc.viewer.horizontalScrollLocked).apply()
+    }
 
     /** The page mode documents open in (View settings; remembered app-wide). */
     val savedPageMode: io.github.artcraftandroid.pdfcraft.ui.viewer.PageMode

@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -88,6 +89,8 @@ fun ViewerTopBar(
     onRedo: () -> Unit,
     readingAloud: Boolean,
     onReadAloud: () -> Unit,
+    horizontalScrollLocked: Boolean,
+    onToggleHorizontalScroll: (() -> Unit)?,
     onSearch: (() -> Unit)?,
     onShare: () -> Unit,
     onMore: () -> Unit,
@@ -127,7 +130,17 @@ fun ViewerTopBar(
             if (canUndo && !readingAloud) BarIcon(LucideIcons.Volume2, stringResource(R.string.common_tool_read_aloud), onReadAloud) else ReadAloudSwitch(readingAloud, onReadAloud)
         }
         Spacer(Modifier.weight(1f))
-        // while reading aloud the bar holds only back and the switch, as the reference's
+        if (!toolActive && onToggleHorizontalScroll != null) {
+            val state = stringResource(if (horizontalScrollLocked) R.string.viewer_vertical_scroll_only else R.string.viewer_horizontal_scroll_enabled)
+            BarIcon(
+                if (horizontalScrollLocked) LucideIcons.Lock else LucideIcons.LockOpen,
+                stringResource(if (horizontalScrollLocked) R.string.viewer_unlock_horizontal_scroll else R.string.viewer_lock_horizontal_scroll),
+                onToggleHorizontalScroll,
+                modifier = Modifier.semantics { stateDescription = state },
+                selected = horizontalScrollLocked,
+            )
+        }
+        // While reading aloud the top bar keeps the focused reader controls.
         if (readingAloud && !toolActive) {
             Spacer(Modifier.width(10.dp))
             return@Row

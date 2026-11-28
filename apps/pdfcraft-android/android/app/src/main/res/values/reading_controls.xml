@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="read_aloud_choose_paragraph">Choose paragraph</string>
+    <string name="read_aloud_tap_paragraph">Tap a paragraph to start reading there.</string>
+    <string name="read_aloud_language">Language</string>
+    <string name="read_aloud_portuguese_brazil">Portuguese (Brazil)</string>
+    <string name="read_aloud_english">English</string>
+    <string name="read_aloud_language_unavailable">This voice is unavailable. Check the voice settings to install a language.</string>
+    <string name="viewer_lock_horizontal_scroll">Lock horizontal scrolling</string>
+    <string name="viewer_unlock_horizontal_scroll">Unlock horizontal scrolling</string>
+    <string name="viewer_vertical_scroll_only">Vertical scrolling only</string>
+    <string name="viewer_horizontal_scroll_enabled">Horizontal scrolling enabled</string>
+</resources>

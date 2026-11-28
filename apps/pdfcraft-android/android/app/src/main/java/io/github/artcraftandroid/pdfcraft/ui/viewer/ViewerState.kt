@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import io.github.artcraftandroid.pdfcraft.core.PageColor
 import io.github.artcraftandroid.pdfcraft.core.TileRect
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.ln
@@ -46,6 +47,8 @@ class ViewerState(pages: List<PageSize>) {
 
     var zoom by mutableFloatStateOf(1f)
         private set
+    /** Keep the visible column fixed during horizontal gestures. */
+    var horizontalScrollLocked by mutableStateOf(false)
     var scrollX by mutableFloatStateOf(0f)
         private set
     var scrollY by mutableFloatStateOf(0f)
@@ -132,7 +135,7 @@ class ViewerState(pages: List<PageSize>) {
     fun scrollBy(dx: Float, dy: Float): Offset {
         val ox = scrollX
         val oy = scrollY
-        scrollX -= dx
+        if (!horizontalScrollLocked) scrollX -= dx
         scrollY -= dy
         clamp()
         return Offset(dx + (scrollX - ox), dy + (scrollY - oy))
@@ -155,10 +158,11 @@ class ViewerState(pages: List<PageSize>) {
 
     fun zoomTo(target: Float, focus: Offset) {
         val z = target.coerceIn(minZoom, maxZoom)
-        val lx = (focus.x + scrollX) / zoom
+        val focusX = if (horizontalScrollLocked) viewW / 2f else focus.x
+        val lx = (focusX + scrollX) / zoom
         val ly = (focus.y + scrollY) / zoom
         zoom = z
-        scrollX = lx * z - focus.x
+        scrollX = lx * z - focusX
         scrollY = ly * z - focus.y
         clamp()
     }
@@ -197,6 +201,15 @@ class ViewerState(pages: List<PageSize>) {
         scrollX = (r.left + x * s) * zoom
         scrollY = (r.top + y * s) * zoom - padTop
         clamp()
+    }
+
+    /** In the locked single-page layout, a deliberate vertical swipe turns the page. */
+    fun settleLockedPageSwipe(drag: Offset, threshold: Float): Boolean {
+        if (!horizontalScrollLocked || mode != PageMode.SinglePage || zoom > 1.01f) return false
+        if (abs(drag.y) >= threshold && abs(drag.y) > abs(drag.x)) {
+            goToPage(currentPage + if (drag.y < 0f) 1 else -1)
+        }
+        return true
     }
 
     /** Where single-page mode should rest after a swipe with velocity [vx] (pixels/s). */

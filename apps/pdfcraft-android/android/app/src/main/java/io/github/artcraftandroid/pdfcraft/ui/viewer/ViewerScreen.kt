@@ -124,14 +124,26 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     val topPx = with(density) { TopBarHeight.toPx() }
     // the quick toolbar grows with a large font setting: the page area leaves room for that too
     var quickExtraPx by remember { mutableIntStateOf(0) }
+    var playerHeightPx by remember(doc) { mutableIntStateOf(0) }
+    var choosingParagraph by remember(doc) { mutableStateOf(false) }
+    var resumeAfterChoice by remember(doc) { mutableStateOf(false) }
+    val reader = vm.readAloud
+    fun cancelParagraphChoice() {
+        choosingParagraph = false
+        if (resumeAfterChoice) reader?.play()
+    }
     val bottomPx = with(density) { if (ctl.tool == ViewerTool.None) QuickBarHeight.toPx() + quickExtraPx else BottomBarHeight.toPx() }
     // keyed on the document too: one opened over another (Create, Combine) has a fresh page view
-    LaunchedEffect(doc, ctl.barsVisible, statusPx, navPx, ctl.searching, ctl.tool, vm.readingMode, bottomPx, statusBar) {
+    LaunchedEffect(doc, ctl.barsVisible, statusPx, navPx, ctl.searching, ctl.tool, vm.readingMode, bottomPx, statusBar, reader, playerHeightPx) {
         val bottomShown = ctl.barsVisible && !ctl.searching && !vm.readingMode
         doc.viewer.setPadding(
             // with the status bar in documents, the page goes up to the top edge once the bars hide
             top = if (ctl.barsVisible) statusPx + topPx else if (statusBar) 0f else statusPx,
-            bottom = if (bottomShown) bottomPx + navPx else navPx,
+            bottom = when {
+                reader != null -> playerHeightPx.toFloat().coerceAtLeast(navPx)
+                bottomShown -> bottomPx + navPx
+                else -> navPx
+            },
         )
     }
 
@@ -183,8 +195,9 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     LaunchedEffect(ctl.barsVisible) { if (!ctl.barsVisible) zoomButtons.hide() }
     val canvasLook = CanvasLook(background = c.desk, pageShadow = c.pageEdge, colors = ctl.pageColors)
 
-    BackHandler(enabled = ctl.searching || ctl.tool != ViewerTool.None || selection.selection != null) {
+    BackHandler(enabled = choosingParagraph || ctl.searching || ctl.tool != ViewerTool.None || selection.selection != null) {
         when {
+            choosingParagraph -> cancelParagraphChoice()
             selection.selection != null -> selection.clear()
             ctl.searching -> closeSearch(doc)
             else -> vm.leaveTool(doc)
@@ -222,12 +235,13 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                     vm.tapField(doc, at) -> Unit
                     vm.tapComment(doc, at) -> Unit
                     vm.tapLink(doc, at) -> Unit
-                    // while reading aloud, a word moves the reading there; anywhere else shows or hides the bars
-                    vm.readAloud != null && at != null && ctl.tool == ViewerTool.None -> scope.launch {
+                    reader != null && at != null && ctl.tool == ViewerTool.None -> scope.launch {
                         val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
-                        if (!vm.readAloudAt(doc, at, slop)) ctl.toggleBars()
+                        if (vm.readAloudAt(doc, at, slop)) choosingParagraph = false
+                        else if (!choosingParagraph) ctl.toggleBars()
                     }
-                    doc.viewer.mode == PageMode.SinglePage && doc.viewer.zoom <= 1.01f && edgeTap(p.x, doc.viewer.viewW) != 0 -> {
+                    choosingParagraph -> Unit
+                    !doc.viewer.horizontalScrollLocked && doc.viewer.mode == PageMode.SinglePage && doc.viewer.zoom <= 1.01f && edgeTap(p.x, doc.viewer.viewW) != 0 -> {
                         doc.viewer.goToPage(doc.viewer.currentPage + edgeTap(p.x, doc.viewer.viewW))
                         ctl.barsVisible = false
                     }
@@ -395,7 +409,12 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                             onUndo = { vm.undo(doc) },
                             onRedo = { vm.redo(doc) },
                             readingAloud = vm.readAloud != null,
-                            onReadAloud = { vm.readAloud?.stop() ?: vm.startReadAloud(doc) },
+                            onReadAloud = {
+                                choosingParagraph = false
+                                vm.readAloud?.stop() ?: vm.startReadAloud(doc)
+                            },
+                            horizontalScrollLocked = doc.viewer.horizontalScrollLocked,
+                            onToggleHorizontalScroll = if (vm.readingMode) null else ({ vm.toggleHorizontalScrollLock(doc) }),
                             // Reading Mode has no search, as the reference's bar shows
                             onSearch = if (vm.readingMode) null else ({
                                 selection.clear()
@@ -499,7 +518,20 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             }
         }
         vm.replyPrompt?.takeIf { it.doc === doc }?.let { ReplySheet(vm, it) }
-        vm.readAloud?.let { ReadAloudBar(vm, doc, it) }
+        reader?.let {
+            ReadAloudBar(
+                vm, doc, it, choosingParagraph,
+                onChooseParagraph = {
+                    if (vm.readingMode) vm.setPageMode(doc, doc.viewer.mode, doc.viewer.spread)
+                    selection.clear()
+                    resumeAfterChoice = reader.playing
+                    reader.pause()
+                    choosingParagraph = true
+                },
+                onCancelParagraph = ::cancelParagraphChoice,
+                onHeightChanged = { playerHeightPx = it },
+            )
+        }
         if (ctl.goToPage) GoToPageDialog(doc, onDismiss = { ctl.goToPage = false })
         if (ctl.pagesOpen) PagesScreen(vm, doc, onClose = { ctl.pagesOpen = false })
     }

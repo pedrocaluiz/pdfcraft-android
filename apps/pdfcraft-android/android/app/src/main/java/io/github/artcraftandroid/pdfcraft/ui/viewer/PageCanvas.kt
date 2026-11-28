@@ -103,6 +103,7 @@ fun PageCanvas(
     val maxScale = with(density) { 4.dp.toPx() }
     val flinger = remember { arrayOfNulls<Job>(1) }
     val heldAt = remember(state) { arrayOfNulls<Offset>(1) }
+    val tap by rememberUpdatedState(onTap)
     val reportHold by rememberUpdatedState(onLongPress)
     val cancelHold by rememberUpdatedState(onLongPressCancel)
     val mouseSelect by rememberUpdatedState(onMouseSelect)
@@ -136,7 +137,7 @@ fun PageCanvas(
                             if (state.mode == PageMode.SinglePage && to <= 1f) state.goToPage(state.currentPage)
                         }
                     },
-                    onTap = { p -> onTap(p, state.screenToPage(p)) },
+                    onTap = { p -> tap(p, state.screenToPage(p)) },
                     onLongPress = { p ->
                         heldAt[0] = p
                         reportHold(p, state.screenToPage(p), null, false)
@@ -267,14 +268,15 @@ fun PageCanvas(
                         }
                         if (!started) return@awaitEachGesture
                         val v = tracker.calculateVelocity()
-                        val velocity = if (pinched) Offset.Zero else Offset(v.x, v.y)
+                        val velocity = if (pinched) Offset.Zero else Offset(if (state.horizontalScrollLocked) 0f else v.x, v.y)
+                        val drag = if (pinched) Offset.Zero else lastChange.position - down.position
                         val rest = if (pinched) state.pinchRest() else null
                         flinger[0] = scope.launch {
                             if (rest != null) {
                                 val anim = Animatable(state.zoom)
                                 anim.animateTo(rest, tween(DOUBLE_TAP_MS)) { state.zoomTo(value, centroid) }
                             } else {
-                                settle(state, velocity, density.density)
+                                settle(state, velocity, drag, density.density)
                             }
                         }
                     }
@@ -297,7 +299,8 @@ fun PageCanvas(
 }
 
 /** After a gesture: fling (with decay), or in single-page mode come to rest on a page. */
-private suspend fun settle(state: ViewerState, velocity: Offset, density: Float) {
+private suspend fun settle(state: ViewerState, velocity: Offset, drag: Offset, density: Float) {
+    if (state.settleLockedPageSwipe(drag, 44f * density)) return
     if (state.mode == PageMode.SinglePage && state.zoom <= 1.01f) {
         val target = state.snapTarget(velocity.x)
         val anim = Animatable(state.scrollX)
