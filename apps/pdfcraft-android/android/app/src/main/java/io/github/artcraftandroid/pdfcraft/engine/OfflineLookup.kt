@@ -1,84 +1,77 @@
 package io.github.artcraftandroid.pdfcraft.engine
 
-import android.content.res.AssetManager
-import io.github.artcraftandroid.pdfcraft.core.LookupTokenizer
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Messenger
+import android.os.RemoteException
 import io.github.artcraftandroid.pdfcraft.core.defineSelection
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class LookupResult(val text: String, val credit: String? = null)
 
-/** One lazily loaded translator per reader. Serial execution keeps memory and cancellation bounded. */
-class OfflineLookup(private val assets: AssetManager) : AutoCloseable {
-    private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "PdfCraft translation") }
-    private val dispatcher = worker.asCoroutineDispatcher()
-
-    // Owned by the translation worker.
-    private var loaded: Model? = null
+class OfflineLookup(context: Context) {
+    private val app = context.applicationContext
 
     suspend fun define(text: String): LookupResult? = withContext(Dispatchers.Default) {
         defineSelection(text)?.let { LookupResult(it.text, it.credit) }
     }
 
-    suspend fun translate(text: String): LookupResult = withContext(dispatcher) {
-        val model = loaded ?: load().also { loaded = it }
-        val tokenizer = model.tokenizer
-        val runContext = coroutineContext
-        val result = tokenizer.encode(text).joinToString(" ") { chunk ->
-            runContext.ensureActive()
-            val tokens = model.runtime.translate(chunk.toIntArray(), tokenizer.decoderStart(), tokenizer.eos()) {
-                !runContext.isActive
-            }
-            tokenizer.decode(tokens.toList()).trim()
-        }
-        runContext.ensureActive()
-        if (result.isBlank()) throw IOException("The translation model returned no text.")
-        LookupResult(result.trim())
+    suspend fun translate(text: String): LookupResult = withContext(Dispatchers.Main.immediate) {
+        val result = withTimeoutOrNull(45_000) { requestTranslation(text) }
+            ?: throw IOException("The offline translation timed out.")
+        LookupResult(result)
     }
 
-    override fun close() {
-        worker.execute {
-            val model = loaded ?: return@execute
-            try {
-                model.runtime.close()
-            } catch (_: ai.onnxruntime.OrtException) {
-                // Closing the reader also discards the inference sessions.
-            } finally {
-                model.tokenizer.destroy()
-                loaded = null
-            }
-        }
-        dispatcher.close()
-    }
-
-    private fun load(): Model {
-        val tokenizer = LookupTokenizer(
-            read("source.spm"), read("target.spm"),
-            read("vocab.json").decodeToString(), read("config.json").decodeToString(),
-        )
+    private suspend fun requestTranslation(text: String): String {
+        var registration: ServiceConnection? = null
         try {
-            return Model(tokenizer, LocalTranslation(::map))
-        } catch (failure: Throwable) {
-            tokenizer.destroy()
-            throw failure
+            return suspendCancellableCoroutine { pending ->
+                fun interrupted() {
+                    if (pending.isActive) pending.resumeWithException(IOException("The offline translator stopped."))
+                }
+
+                val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
+                    if (pending.isActive) {
+                        val translated = message.data.getString(OfflineTranslationService.TEXT)
+                        if (message.what == OfflineTranslationService.SUCCESS && !translated.isNullOrBlank()) {
+                            pending.resume(translated)
+                        } else {
+                            interrupted()
+                        }
+                    }
+                    true
+                })
+                val connection = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                        if (!pending.isActive) return
+                        try {
+                            Messenger(binder).send(OfflineTranslationService.request(text, reply))
+                        } catch (_: RemoteException) {
+                            interrupted()
+                        }
+                    }
+
+                    override fun onServiceDisconnected(name: ComponentName) = interrupted()
+                    override fun onBindingDied(name: ComponentName) = interrupted()
+                    override fun onNullBinding(name: ComponentName) = interrupted()
+                }
+                registration = connection
+                val intent = Intent(app, OfflineTranslationService::class.java)
+                if (!app.bindService(intent, connection, Context.BIND_AUTO_CREATE or Context.BIND_NOT_PERCEPTIBLE)) interrupted()
+            }
+        } finally {
+            registration?.let(app::unbindService)
         }
     }
-
-    private fun read(name: String): ByteArray = assets.open("translation/$name").use { it.readBytes() }
-
-    private fun map(name: String): ByteBuffer {
-        val asset = assets.openFd("translation/$name")
-        return asset.createInputStream().use { input ->
-            input.channel.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.length)
-        }
-    }
-
-    private data class Model(val tokenizer: LookupTokenizer, val runtime: LocalTranslation)
 }

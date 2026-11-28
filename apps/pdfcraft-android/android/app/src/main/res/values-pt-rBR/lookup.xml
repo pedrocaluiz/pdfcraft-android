@@ -2,7 +2,7 @@
 <resources>
     <string name="lookup_preferences">Ao segurar o texto</string>
     <string name="lookup_title">Consultar texto</string>
-    <string name="lookup_translate">Traduzir</string>
+    <string name="lookup_translate">Traduzir offline</string>
     <string name="lookup_dictionary">Dicionário</string>
     <string name="lookup_language_pair">A tradução de inglês para português brasileiro funciona offline.</string>
     <string name="lookup_working">Traduzindo no aparelho…</string>
@@ -11,7 +11,14 @@
     <string name="lookup_too_long">Selecione até 2.000 caracteres.</string>
     <string name="lookup_no_definition">Nenhuma entrada no dicionário. Tente uma palavra ou selecione Traduzir.</string>
     <string name="lookup_failed">Não foi possível concluir a consulta.</string>
-    <string name="lookup_memory">O aparelho ficou sem memória durante a tradução.</string>
     <string name="lookup_copy_result">Copiar resultado</string>
     <string name="lookup_retry">Tentar novamente</string>
+    <string name="lookup_google_translate">Google Tradutor</string>
+    <string name="lookup_external_help">O Google Tradutor abre outro app com o trecho selecionado.</string>
+    <string name="lookup_opening_google">Abrindo o Google Tradutor…</string>
+    <string name="lookup_open_google">Abrir no Google Tradutor</string>
+    <string name="lookup_google_unavailable">Não foi possível abrir o app Google Tradutor. Você pode copiar o texto e abrir o site.</string>
+    <string name="lookup_copy_open_web">Copiar texto e abrir o site</string>
+    <string name="lookup_website_unavailable">Texto copiado. Não foi possível abrir o site de tradução.</string>
+    <string name="lookup_offline_interrupted">A tradução offline foi interrompida. Você pode tentar novamente ou abrir o trecho no Google Tradutor.</string>
 </resources>

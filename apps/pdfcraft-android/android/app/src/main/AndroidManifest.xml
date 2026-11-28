@@ -60,6 +60,11 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <service
+            android:name=".engine.OfflineTranslationService"
+            android:exported="false"
+            android:process=":translation" />
+
         <!-- Files of PdfCraft's handed to other apps (share, print, open in) -->
         <provider
             android:name="androidx.core.content.FileProvider"

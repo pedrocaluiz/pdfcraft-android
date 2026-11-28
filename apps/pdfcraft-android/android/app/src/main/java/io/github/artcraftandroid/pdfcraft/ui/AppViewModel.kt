@@ -765,7 +765,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     val quickToolbar = io.github.artcraftandroid.pdfcraft.ui.viewer.QuickToolbarPrefs(app)
     private val appPrefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
 
-    val offlineLookup = OfflineLookup(app.assets)
+    val offlineLookup = OfflineLookup(app)
 
     var lookupAction by mutableStateOf(LookupAction.entries.firstOrNull {
         it.name == appPrefs.getString("longPressLookup", null)
@@ -777,10 +777,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         appPrefs.edit().putString("longPressLookup", action.name).apply()
     }
 
-    override fun onCleared() {
-        offlineLookup.close()
-        super.onCleared()
-    }
     private val bookmarkStore = UserBookmarks(File(app.filesDir, "bookmarks.json"))
 
     /** The Search tab's last searches, newest first (kept on the phone, as the reference keeps them). */

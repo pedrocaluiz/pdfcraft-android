@@ -1,5 +1,7 @@
 package io.github.artcraftandroid.pdfcraft.ui.viewer
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +22,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.pdfcraft.R
@@ -36,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 enum class LookupAction(val label: Int) {
     Translate(R.string.lookup_translate),
     Dictionary(R.string.lookup_dictionary),
+    GoogleTranslate(R.string.lookup_google_translate),
 }
 
 private const val MAX_LOOKUP_CHARACTERS = 2_000
@@ -45,15 +49,22 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
     val range = doc.selection.selection?.range ?: return
     val c = pdfColors
     var attempt by remember { mutableIntStateOf(0) }
-    var query by remember(doc, range) { mutableStateOf("") }
-    var result by remember(doc, range, action, attempt) { mutableStateOf<LookupResult?>(null) }
-    var status by remember(doc, range, action, attempt) {
-        mutableIntStateOf(if (action == LookupAction.Translate) R.string.lookup_working else R.string.lookup_searching)
+    val allowed = doc.info.allowsCopying
+    var query by remember(doc, range, allowed) { mutableStateOf("") }
+    var result by remember(doc, range, allowed, action, attempt) { mutableStateOf<LookupResult?>(null) }
+    var status by remember(doc, range, allowed, action, attempt) {
+        mutableIntStateOf(when (action) {
+            LookupAction.Translate -> R.string.lookup_working
+            LookupAction.Dictionary -> R.string.lookup_searching
+            LookupAction.GoogleTranslate -> R.string.lookup_opening_google
+        })
     }
-    var retry by remember(doc, range, action, attempt) { mutableStateOf(false) }
+    var retry by remember(doc, range, allowed, action, attempt) { mutableStateOf(false) }
+    val translator = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    val launchTranslator: (android.content.Intent) -> Unit = { translator.launch(it) }
 
-    LaunchedEffect(doc, range, action, attempt) {
-        if (!doc.info.allowsCopying) {
+    LaunchedEffect(doc, range, allowed, action, attempt) {
+        if (!allowed) {
             status = R.string.msg_copy_not_allowed
             return@LaunchedEffect
         }
@@ -64,19 +75,26 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
                 source.codePointCount(0, source.length) > MAX_LOOKUP_CHARACTERS -> status = R.string.lookup_too_long
                 else -> {
                     query = source
-                    result = if (action == LookupAction.Dictionary) vm.offlineLookup.define(source) else vm.offlineLookup.translate(source)
-                    if (result == null) status = R.string.lookup_no_definition
+                    when (action) {
+                        LookupAction.Translate -> result = vm.offlineLookup.translate(source)
+                        LookupAction.Dictionary -> {
+                            result = vm.offlineLookup.define(source)
+                            if (result == null) status = R.string.lookup_no_definition
+                        }
+                        LookupAction.GoogleTranslate -> {
+                            if (openGoogleTranslation(source, launchTranslator)) close()
+                            else status = R.string.lookup_google_unavailable
+                        }
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            status = R.string.lookup_failed
-            retry = true
+            status = if (action == LookupAction.Translate) R.string.lookup_offline_interrupted else R.string.lookup_failed
+            retry = action != LookupAction.GoogleTranslate
         } catch (_: LinkageError) {
             status = R.string.lookup_failed
-        } catch (_: OutOfMemoryError) {
-            status = R.string.lookup_memory
         }
     }
 
@@ -84,7 +102,7 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             SheetTitle(stringResource(R.string.lookup_title))
             Row(Modifier.fillMaxWidth()) {
-                for (option in LookupAction.entries) {
+                for (option in listOf(LookupAction.Translate, LookupAction.Dictionary)) {
                     androidx.compose.material3.TextButton(
                         onClick = { change(option) },
                         modifier = Modifier.weight(1f).semantics { selected = option == action },
@@ -95,7 +113,14 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
             }
             SheetDivider()
             Column(Modifier.padding(horizontal = 16.dp)) {
-                if (query.isNotEmpty()) Text(query, color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
+                if (query.isNotEmpty()) Text(
+                    query,
+                    color = c.textSecondary,
+                    fontSize = 14.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
                 val current = result
                 Text(
                     current?.text ?: stringResource(status),
@@ -106,6 +131,17 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
                 current?.credit?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
             }
             result?.let { current -> SheetRow(null, stringResource(R.string.lookup_copy_result), { vm.copyText(current.text) }) }
+            if (allowed && query.isNotEmpty()) {
+                if (action == LookupAction.GoogleTranslate) {
+                    SheetRow(null, stringResource(R.string.lookup_copy_open_web), {
+                        vm.copyText(query)
+                        if (openGoogleTranslationWebsite(launchTranslator)) close()
+                        else status = R.string.lookup_website_unavailable
+                    })
+                } else {
+                    SheetRow(null, stringResource(R.string.lookup_open_google), { change(LookupAction.GoogleTranslate) })
+                }
+            }
             if (retry) SheetRow(null, stringResource(R.string.lookup_retry), { attempt++ })
             SheetRow(null, stringResource(R.string.viewer_close), close)
         }

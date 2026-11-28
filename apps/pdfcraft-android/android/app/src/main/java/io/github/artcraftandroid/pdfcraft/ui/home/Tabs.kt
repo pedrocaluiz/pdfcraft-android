@@ -388,6 +388,7 @@ private fun Preferences(vm: AppViewModel) {
         SheetRow(null, stringResource(action.label), { vm.updateLookupAction(action) }, modifier = Modifier.semantics { selected = active }, checked = active)
     }
     Text(stringResource(R.string.lookup_language_pair), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+    Text(stringResource(R.string.lookup_external_help), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
     SheetDivider()
     Section(stringResource(R.string.home_section_keyboard))
     SheetRow(null, stringResource(R.string.home_keyboard_shortcuts), { vm.updateKeyboardShortcuts(!vm.keyboardShortcuts) }) {

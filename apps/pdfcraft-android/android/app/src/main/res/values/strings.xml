@@ -719,7 +719,7 @@
     <string name="props_allowed">Allowed</string>
     <string name="props_not_allowed">Not allowed</string>
     <string name="sheet_reading_mode">Reading Mode</string>
-    <string name="sheet_night_mode">Night Mode</string>
+    <string name="sheet_night_mode">Night Mode (grayscale)</string>
 
     <!-- Viewer sheets: Bookmarks & Table of Contents -->
     <!-- Translator note: the tab with the document's table of contents -->

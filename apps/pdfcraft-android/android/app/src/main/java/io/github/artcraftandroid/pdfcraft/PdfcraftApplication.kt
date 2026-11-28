@@ -14,7 +14,8 @@ class PdfcraftApplication : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The engine, loaded once per process on a background thread and shared by the activities. */
-    val engine: Deferred<Result<Engine>> by lazy { scope.async { runCatching { Engine.open() } } }
+    private val engineLoad = lazy { scope.async { runCatching { Engine.open() } } }
+    val engine: Deferred<Result<Engine>> by engineLoad
 
     override fun onCreate() {
         super.onCreate()
@@ -24,7 +25,7 @@ class PdfcraftApplication : Application() {
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && engine.isCompleted) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && engineLoad.isInitialized() && engine.isCompleted) {
             engine.getCompleted().getOrNull()?.trimMemory()
         }
     }
