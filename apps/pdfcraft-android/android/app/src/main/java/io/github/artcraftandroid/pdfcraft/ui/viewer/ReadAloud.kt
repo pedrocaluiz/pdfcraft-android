@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +65,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -224,7 +227,7 @@ class ReadAloud(
         index = 0
         offset = 0
         blocks = withContext(Dispatchers.Default) { runCatching { engine.session.readingBlocks(doc.id, p.toUInt()) }.getOrDefault(emptyList()) }
-        if (!stopped && doc.viewer.currentPage != p) doc.viewer.goToPage(p)
+        if (!stopped && doc.viewer.currentPage != p) doc.viewer.followReadAloud(p)
     }
 
     /** Move to the selection's word, or to where a stopped reading was, within the loaded page. */
@@ -266,13 +269,15 @@ class ReadAloud(
         if (!playing || stopped) return
         val block = blocks.getOrNull(index) ?: return
         base = offset.coerceIn(0, block.text.length)
+        val utterance = utteranceFor()
         scope.launch {
             val rects = withContext(Dispatchers.Default) { runCatching { engine.session.textRects(doc.id, block.range) }.getOrDefault(emptyList()) }
+            if (!playing || stopped || utterance != utteranceFor()) return@launch
             blockRects = rects
             wordRects = emptyList()
             follow(rects)
         }
-        tts.speak(block.text.substring(base), TextToSpeech.QUEUE_FLUSH, null, utteranceFor())
+        tts.speak(block.text.substring(base), TextToSpeech.QUEUE_FLUSH, null, utterance)
     }
 
     /** The word the voice is on, from characters [start] to [end] of the paragraph. */
@@ -289,7 +294,7 @@ class ReadAloud(
         if (rects.size < 4) return
         val v = doc.viewer
         val top = v.pageToScreen(page, rects[0], rects[1]).y
-        if (top < v.padTop || top > v.viewH - v.padBottom - 120f) v.goToPage(page, (rects[1] - 24f).coerceAtLeast(0f))
+        if (top < v.padTop || top > v.viewH - v.padBottom - 120f) v.followReadAloud(page, (rects[1] - 24f).coerceAtLeast(0f))
     }
 
     fun play() {
@@ -415,7 +420,7 @@ class ReadAloud(
     }
 
     companion object {
-        val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        val SPEEDS = listOf(0.5f, 0.75f, 0.9f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
         /** The saved position of a reading that went to the end: the top of the first page. */
         val START_OVER = Triple(0, 0, 0)
@@ -591,11 +596,13 @@ private fun SpeedPicker(r: ReadAloud, onDismiss: () -> Unit) {
         Box(Modifier.fillMaxSize().background(c.scrim).pointerInput(Unit) { detectTapGestures { onDismiss() } }) {
             Column(
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 24.dp, bottom = 76.dp).width(200.dp)
-                    .shadow(2.dp, RoundedCornerShape(8.dp)).background(c.surface, RoundedCornerShape(8.dp)).padding(vertical = 12.dp),
+                    .shadow(2.dp, RoundedCornerShape(8.dp)).background(c.surface, RoundedCornerShape(8.dp))
+                    .verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
             ) {
                 for (s in ReadAloud.SPEEDS) {
                     Row(
-                        Modifier.fillMaxWidth().clickable { r.setRate(s); onDismiss() }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { r.setRate(s); onDismiss() }
+                            .semantics { selected = s == r.speed }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(speedLabel(s), color = c.label, fontSize = 16.sp, modifier = Modifier.weight(1f))

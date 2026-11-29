@@ -22,12 +22,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.pdfcraft.R
 import io.github.artcraftandroid.pdfcraft.engine.LookupResult
 import io.github.artcraftandroid.pdfcraft.ui.AppViewModel
+import io.github.artcraftandroid.pdfcraft.ui.LucideIcons
 import io.github.artcraftandroid.pdfcraft.ui.OpenDocument
 import io.github.artcraftandroid.pdfcraft.ui.PdfSheet
 import io.github.artcraftandroid.pdfcraft.ui.SheetDivider
@@ -45,7 +45,14 @@ enum class LookupAction(val label: Int) {
 private const val MAX_LOOKUP_CHARACTERS = 2_000
 
 @Composable
-fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, change: (LookupAction) -> Unit, close: () -> Unit) {
+fun LookupSheet(
+    vm: AppViewModel,
+    doc: OpenDocument,
+    action: LookupAction,
+    change: (LookupAction) -> Unit,
+    onAnnotate: () -> Unit,
+    close: () -> Unit,
+) {
     val range = doc.selection.selection?.range ?: return
     val c = pdfColors
     var attempt by remember { mutableIntStateOf(0) }
@@ -117,8 +124,6 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
                     query,
                     color = c.textSecondary,
                     fontSize = 14.sp,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
                 val current = result
@@ -143,6 +148,9 @@ fun LookupSheet(vm: AppViewModel, doc: OpenDocument, action: LookupAction, chang
                 }
             }
             if (retry) SheetRow(null, stringResource(R.string.lookup_retry), { attempt++ })
+            if (doc.info.allowsAnnotation) {
+                SheetRow(LucideIcons.Highlighter, stringResource(R.string.viewer_show_selection_markup), onAnnotate)
+            }
             SheetRow(null, stringResource(R.string.viewer_close), close)
         }
     }

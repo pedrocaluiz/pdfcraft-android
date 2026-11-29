@@ -297,11 +297,14 @@ pub struct CommentInfo {
     pub modified: Option<String>,
     /// Its rectangle on the page (points, top-left origin).
     pub rect: Vec<f32>,
+    /// Text markup boxes per line, in the same coordinates as `rect`.
+    pub markup_rects: Vec<Vec<f32>>,
     /// `0xRRGGBB`, when it has a colour.
     pub color: Option<u32>,
     /// Its own name (`/NM`) and the comment it replies to, for threads.
     pub name: Option<String>,
     pub reply_to: Option<String>,
+    pub has_replies: bool,
     /// Review status (`Accepted`, …).
     pub state: Option<String>,
     pub locked: bool,
@@ -702,6 +705,7 @@ impl MobileSession {
     /// Every comment of the document, page by page (replies included; see `reply_to`).
     pub fn comments(&self, doc: u64) -> Result<Vec<CommentInfo>, MobileError> {
         self.with_doc(doc, |d| {
+            let parents: std::collections::HashSet<_> = d.info.annotations.iter().filter_map(|a| a.parent).collect();
             d.info
                 .annotations
                 .iter()
@@ -715,9 +719,21 @@ impl MobileSession {
                     contents: a.contents.clone(),
                     modified: a.modified_raw.clone().or_else(|| a.modified.clone()),
                     rect: d.info.pages.get(a.page).map(|p| view_rect(p, a.rect)).unwrap_or_default(),
+                    markup_rects: d.info.pages.get(a.page).map_or_else(Vec::new, |p| {
+                        a.quads
+                            .iter()
+                            .map(|q| {
+                                let (points, _) = q.as_chunks::<2>();
+                                let rect =
+                                    points.iter().fold([q[0], q[1], q[0], q[1]], |[l, t, r, b], &[x, y]| [l.min(x), t.min(y), r.max(x), b.max(y)]);
+                                view_rect(p, rect)
+                            })
+                            .collect()
+                    }),
                     color: a.color.map(rgb),
                     name: a.name.clone(),
                     reply_to: a.in_reply_to.clone(),
+                    has_replies: parents.contains(&(a.page, a.index)),
                     state: a.state.clone(),
                     locked: a.locked,
                     fill_sign: a.fill_sign,

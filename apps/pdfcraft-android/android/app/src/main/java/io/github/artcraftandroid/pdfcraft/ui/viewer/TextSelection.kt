@@ -4,12 +4,14 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.artcraftandroid.pdfcraft.core.CommentInfo
 import io.github.artcraftandroid.pdfcraft.core.TextRange
 import io.github.artcraftandroid.pdfcraft.engine.Engine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** The selected text on one page, its rectangles (points), and the glyphs its two handles sit on. */
 data class Selection(val range: TextRange, val rects: List<FloatArray>, val startRect: FloatArray?, val endRect: FloatArray?)
@@ -114,3 +116,27 @@ class TextSelectionState(private val engine: Engine, private val doc: ULong, pri
         selection = null
     }
 }
+
+/** Hit the visible line of a highlight, even when it crosses more than one line. */
+internal fun highlightAt(comments: List<CommentInfo>, p: PagePoint): CommentInfo? =
+    comments.lastOrNull { c ->
+        c.isHighlightOn(p.page) && c.markupRects.ifEmpty { listOf(c.rect) }.any { r ->
+            r.size == 4 && p.x in r[0]..r[2] && p.y in r[1]..r[3]
+        }
+    }
+
+/** Compare the whole selection to avoid removing a different, partly overlapping highlight. */
+internal fun matchingHighlight(comments: List<CommentInfo>, page: Int, rects: List<FloatArray>): CommentInfo? =
+    comments.lastOrNull { c ->
+        c.isHighlightOn(page) && rects.isNotEmpty() && c.markupRects.size == rects.size &&
+            c.markupRects.zip(rects).all { (a, b) ->
+                a.size == 4 && b.size == 4 && a.indices.all { i -> abs(a[i] - b[i]) <= 0.5f }
+            }
+    }
+
+private fun CommentInfo.isHighlightOn(page: Int): Boolean =
+    this.page.toInt() == page && subtype == "Highlight" && replyTo == null && state == null
+
+/** Leave highlights with notes or replies to the comment panel's explicit controls. */
+internal fun CommentInfo.isPlainHighlight(): Boolean =
+    !locked && contents.isNullOrBlank() && !hasReplies

@@ -298,6 +298,81 @@ class ViewerGeometryTest {
         }
     }
     @Test
+    fun lockedSinglePageKeepsItsFramingWhenThePlayerChangesTheBottomInset() {
+        val s = state(listOf(letter), w = 1600f, h = 1000f)
+        s.switchMode(PageMode.SinglePage)
+        s.setPadding(100f, 60f)
+        s.horizontalScrollLocked = true
+        val original = s.pageRectOnScreen(0)
+
+        s.setPadding(0f, 180f)
+
+        assertEquals(original, s.pageRectOnScreen(0))
+        s.horizontalScrollLocked = false
+        assertTrue(s.pageRectOnScreen(0) != original)
+    }
+
+    @Test
+    fun lockedSinglePageCanScrollToTextBehindThePlayerBeforeTurningThePage() {
+        val s = state(listOf(letter, letter), w = 1600f, h = 1000f)
+        s.switchMode(PageMode.SinglePage)
+        s.setPadding(100f, 60f)
+        s.horizontalScrollLocked = true
+        s.setPadding(100f, 180f)
+        val bottomBefore = s.pageRectOnScreen(0).bottom
+
+        val drag = Offset(0f, -160f)
+        s.scrollBy(drag.x, drag.y)
+
+        assertTrue(s.pageRectOnScreen(0).bottom < bottomBefore)
+        assertTrue(s.pageRectOnScreen(0).bottom <= s.viewH - s.padBottom)
+        assertTrue(s.settleLockedPageSwipe(drag, 44f, movedVertically = true))
+        assertEquals(0, s.currentPage)
+        assertTrue(s.settleLockedPageSwipe(drag, 44f))
+        assertEquals(1, s.currentPage)
+    }
+
+    @Test
+    fun theLockGuardsProgrammaticPanningUsedByKeyboardAndSearch() {
+        val s = state(listOf(letter))
+        s.zoomBy(2f, Offset(540f, 700f))
+        s.horizontalScrollLocked = true
+        val x = s.scrollX
+        val y = s.scrollY
+
+        s.setScroll(x + 200f, y + 130f)
+
+        assertEquals(x, s.scrollX, 0.01f)
+        assertTrue(s.scrollY > y)
+    }
+
+    @Test
+    fun lockedPinchDoesNotAutomaticallyReturnToFitWidth() {
+        val s = state(listOf(letter))
+        s.zoomTo(0.95f, Offset(540f, 700f))
+        assertNotNull(s.pinchRest())
+        s.horizontalScrollLocked = true
+        assertNull(s.pinchRest())
+    }
+
+    @Test
+    fun lockedReaderLeavesThePageAndZoomWhereTheReaderPutThem() {
+        val s = state(listOf(letter, letter))
+        s.switchMode(PageMode.SinglePage)
+        s.zoomBy(2f, Offset(540f, 700f))
+        s.horizontalScrollLocked = true
+        val original = s.pageRectOnScreen(0)
+
+        s.followReadAloud(1, 40f)
+
+        assertEquals(0, s.currentPage)
+        assertEquals(original, s.pageRectOnScreen(0))
+        s.horizontalScrollLocked = false
+        s.followReadAloud(1, 40f)
+        assertEquals(1, s.currentPage)
+    }
+
+    @Test
     fun horizontalLockKeepsTheZoomedColumnWhileVerticalDragStillMoves() {
         val s = state(List(4) { letter })
         s.zoomBy(2f, Offset(540f, 500f))

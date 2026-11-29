@@ -286,7 +286,7 @@
     <string name="viewer_show_shortcuts">Mostrar atalhos</string>
     <string name="viewer_hide_shortcuts">Ocultar atalhos</string>
     <string name="viewer_colour">Cor</string>
-    <string name="viewer_hint_highlight">Arraste sobre o texto para destacá-lo</string>
+    <string name="viewer_hint_highlight">Arraste para destacar o texto. Toque no destaque para removê-lo.</string>
     <string name="viewer_hint_underline">Arraste sobre o texto para sublinhá-lo</string>
     <string name="viewer_hint_strikethrough">Arraste sobre o texto para riscá-lo</string>
     <string name="viewer_hint_draw">Desenhe com um dedo e role com dois</string>

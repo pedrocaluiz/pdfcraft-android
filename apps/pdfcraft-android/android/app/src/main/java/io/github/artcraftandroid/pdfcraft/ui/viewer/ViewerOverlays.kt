@@ -209,7 +209,14 @@ fun GoToPageDialog(doc: OpenDocument, onDismiss: () -> Unit) {
  * is room, else above.
  */
 @Composable
-fun BoxScope.SelectionMenu(vm: AppViewModel, doc: OpenDocument, sel: Selection, onLookup: () -> Unit) {
+fun BoxScope.SelectionMenu(
+    vm: AppViewModel,
+    doc: OpenDocument,
+    sel: Selection,
+    showMarkup: Boolean,
+    onToggleMarkup: () -> Unit,
+    onLookup: () -> Unit,
+) {
     val c = pdfColors
     val density = LocalDensity.current
     val page = sel.range.page.toInt()
@@ -222,7 +229,8 @@ fun BoxScope.SelectionMenu(vm: AppViewModel, doc: OpenDocument, sel: Selection, 
     val maxBottom = doc.viewer.viewH - doc.viewer.padBottom
     val below = bottom.y + margin
     val y = if (below + menuSize.height < maxBottom) below else (top.y - margin - menuSize.height).coerceAtLeast(doc.viewer.padTop)
-    val x = ((top.x + bottom.x) / 2f - menuSize.width / 2f).coerceIn(with(density) { 8.dp.toPx() }, (doc.viewer.viewW - menuSize.width - with(density) { 8.dp.toPx() }).coerceAtLeast(0f))
+    val inset = with(density) { 8.dp.toPx() }
+    val x = ((top.x + bottom.x) / 2f - menuSize.width / 2f).coerceIn(inset, (doc.viewer.viewW - menuSize.width - inset).coerceAtLeast(inset))
     val allowed = doc.info.allowsAnnotation
     val prefs = vm.toolPrefs
     fun markup(m: TextMarkup) {
@@ -237,14 +245,6 @@ fun BoxScope.SelectionMenu(vm: AppViewModel, doc: OpenDocument, sel: Selection, 
             .shadow(6.dp, RoundedCornerShape(4.dp))
             .background(c.menu, RoundedCornerShape(4.dp)),
     ) {
-        Row(Modifier.fillMaxWidth().height(61.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            MenuIcon(LucideIcons.MessageSquarePlus, stringResource(R.string.viewer_add_comment), allowed) { vm.notePrompt = NotePrompt(doc, null, sel) }
-            MenuIcon(LucideIcons.Highlighter, stringResource(R.string.common_tool_highlight), allowed) { markup(TextMarkup.Highlight) }
-            MenuIcon(LucideIcons.Underline, stringResource(R.string.common_tool_underline), allowed) { markup(TextMarkup.Underline) }
-            MenuIcon(LucideIcons.Strikethrough, stringResource(R.string.viewer_strikethrough), allowed) { markup(TextMarkup.Strikethrough) }
-        }
-        // an inset divider, then the rows with 8 dp above and below, as the reference's menu
-        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(1.dp).background(c.divider))
         Spacer(Modifier.height(8.dp))
         if (doc.writable || doc.source == null) MenuRow(LucideIcons.FilePenLine, stringResource(R.string.viewer_edit_text)) {
             doc.selection.clear()
@@ -258,6 +258,29 @@ fun BoxScope.SelectionMenu(vm: AppViewModel, doc: OpenDocument, sel: Selection, 
         MenuRow(LucideIcons.Volume2, stringResource(if (vm.readAloud != null) R.string.viewer_read_from_here else R.string.common_tool_read_aloud)) {
             vm.startReadAloud(doc, fromSelection = true)
             doc.selection.clear()
+        }
+        if (allowed) {
+            val label = stringResource(if (showMarkup) R.string.viewer_hide_selection_markup else R.string.viewer_show_selection_markup)
+            MenuRow(LucideIcons.Highlighter, label, onToggleMarkup)
+            if (showMarkup) {
+                val existing = matchingHighlight(doc.comments, page, sel.rects)
+                val canRemove = existing?.isPlainHighlight() == true
+                val highlightLabel = when {
+                    canRemove -> R.string.viewer_remove_highlight
+                    existing != null -> R.string.viewer_open_highlight
+                    else -> R.string.common_tool_highlight
+                }
+                Row(Modifier.fillMaxWidth().height(61.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    MenuIcon(LucideIcons.MessageSquarePlus, stringResource(R.string.viewer_add_comment), true) { vm.notePrompt = NotePrompt(doc, null, sel) }
+                    MenuIcon(
+                        if (canRemove) LucideIcons.Trash2 else LucideIcons.Highlighter,
+                        stringResource(highlightLabel),
+                        true,
+                    ) { markup(TextMarkup.Highlight) }
+                    MenuIcon(LucideIcons.Underline, stringResource(R.string.common_tool_underline), true) { markup(TextMarkup.Underline) }
+                    MenuIcon(LucideIcons.Strikethrough, stringResource(R.string.viewer_strikethrough), true) { markup(TextMarkup.Strikethrough) }
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
     }

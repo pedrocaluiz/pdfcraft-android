@@ -10,4 +10,8 @@
     <string name="viewer_unlock_horizontal_scroll">Destravar rolagem horizontal</string>
     <string name="viewer_vertical_scroll_only">Somente rolagem vertical</string>
     <string name="viewer_horizontal_scroll_enabled">Rolagem horizontal ativada</string>
+    <string name="viewer_show_selection_markup">Anotar seleção</string>
+    <string name="viewer_hide_selection_markup">Ocultar ferramentas de anotação</string>
+    <string name="viewer_remove_highlight">Remover destaque</string>
+    <string name="viewer_open_highlight">Abrir destaque</string>
 </resources>

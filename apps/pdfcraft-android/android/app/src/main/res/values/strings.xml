@@ -428,7 +428,7 @@
     <string name="viewer_colour">Colour</string>
 
     <!-- Viewer: the hint a tool shows when it starts -->
-    <string name="viewer_hint_highlight">Drag across the text to highlight it</string>
+    <string name="viewer_hint_highlight">Drag to highlight text. Tap a highlight to remove it.</string>
     <string name="viewer_hint_underline">Drag across the text to underline it</string>
     <string name="viewer_hint_strikethrough">Drag across the text to strike it through</string>
     <string name="viewer_hint_draw">Draw with one finger, scroll with two</string>

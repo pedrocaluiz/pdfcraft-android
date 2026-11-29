@@ -125,7 +125,8 @@ fun PageCanvas(
             .pointerInput(state, gesturesEnabled) {
                 if (!gesturesEnabled) return@pointerInput
                 detectTapGestures(
-                    onDoubleTap = { p ->
+                    onDoubleTap = doubleTap@{ p ->
+                        if (state.horizontalScrollLocked) return@doubleTap
                         onDoubleTap()
                         flinger[0]?.cancel()
                         val from = state.zoom
@@ -214,6 +215,7 @@ fun PageCanvas(
                         var pinched = false
                         var centroid = down.position
                         var lastChange: PointerInputChange = down
+                        val initialY = state.scrollY
                         while (true) {
                             // Observe Android's consumed cancellation events before the tap detector
                             // also consumes normal releases following a hold.
@@ -271,12 +273,16 @@ fun PageCanvas(
                         val velocity = if (pinched) Offset.Zero else Offset(if (state.horizontalScrollLocked) 0f else v.x, v.y)
                         val drag = if (pinched) Offset.Zero else lastChange.position - down.position
                         val rest = if (pinched) state.pinchRest() else null
+                        val movedVertically = abs(state.scrollY - initialY) > 0.5f
                         flinger[0] = scope.launch {
                             if (rest != null) {
                                 val anim = Animatable(state.zoom)
-                                anim.animateTo(rest, tween(DOUBLE_TAP_MS)) { state.zoomTo(value, centroid) }
+                                anim.animateTo(rest, tween(DOUBLE_TAP_MS)) {
+                                    if (state.horizontalScrollLocked) throw CancellationException("framing locked")
+                                    state.zoomTo(value, centroid)
+                                }
                             } else {
-                                settle(state, velocity, drag, density.density)
+                                settle(state, velocity, drag, density.density, movedVertically)
                             }
                         }
                     }
@@ -299,8 +305,8 @@ fun PageCanvas(
 }
 
 /** After a gesture: fling (with decay), or in single-page mode come to rest on a page. */
-private suspend fun settle(state: ViewerState, velocity: Offset, drag: Offset, density: Float) {
-    if (state.settleLockedPageSwipe(drag, 44f * density)) return
+private suspend fun settle(state: ViewerState, velocity: Offset, drag: Offset, density: Float, movedVertically: Boolean) {
+    if (state.settleLockedPageSwipe(drag, 44f * density, movedVertically)) return
     if (state.mode == PageMode.SinglePage && state.zoom <= 1.01f) {
         val target = state.snapTarget(velocity.x)
         val anim = Animatable(state.scrollX)

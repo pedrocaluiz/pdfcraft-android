@@ -17,6 +17,9 @@ import io.github.artcraftandroid.pdfcraft.ui.viewer.TextPrompt
 import io.github.artcraftandroid.pdfcraft.ui.viewer.ToolPrefs
 import io.github.artcraftandroid.pdfcraft.ui.viewer.engineType
 import io.github.artcraftandroid.pdfcraft.ui.viewer.hex
+import io.github.artcraftandroid.pdfcraft.ui.viewer.highlightAt
+import io.github.artcraftandroid.pdfcraft.ui.viewer.isPlainHighlight
+import io.github.artcraftandroid.pdfcraft.ui.viewer.matchingHighlight
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.runtime.snapshotFlow
@@ -41,6 +44,7 @@ import io.github.artcraftandroid.pdfcraft.PdfcraftApplication
 import io.github.artcraftandroid.pdfcraft.R
 import io.github.artcraftandroid.pdfcraft.plural
 import io.github.artcraftandroid.pdfcraft.text
+import io.github.artcraftandroid.pdfcraft.core.CommentInfo
 import io.github.artcraftandroid.pdfcraft.core.MobileException
 import io.github.artcraftandroid.pdfcraft.engine.DocumentFiles
 import io.github.artcraftandroid.pdfcraft.engine.Engine
@@ -1050,16 +1054,56 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     private val author: String? get() = toolPrefs.author.ifBlank { null }
 
-    /** Mark text with [markup]: [rects] (points, one per line) on [page]. */
+    /** Mark text on [page]. Applying an existing highlight again removes it. */
     fun addMarkup(doc: OpenDocument, markup: TextMarkup, page: Int, rects: List<FloatArray>, color: androidx.compose.ui.graphics.Color, opacity: Float, contents: String? = null) {
+        if (rects.isEmpty()) return
         val quads = rects.map { r -> listOf(r[0], r[1], r[2], r[1], r[0], r[3], r[2], r[3]).map { it.toDouble() } }
-        runTool(
-            doc, "comment_add",
-            mapOf(
-                "page" to page + 1, "type" to markup.engineType, "quads" to quads,
-                "color" to color.hex(), "opacity" to opacity.toDouble(), "author" to author, "contents" to contents,
-            ),
+        val args = mapOf(
+            "page" to page + 1, "type" to markup.engineType, "quads" to quads,
+            "color" to color.hex(), "opacity" to opacity.toDouble(), "author" to author, "contents" to contents,
         )
+        if (markup == TextMarkup.Highlight && contents == null) {
+            editHighlight(doc, args) { comments -> matchingHighlight(comments, page, rects) }
+        } else {
+            runTool(doc, "comment_add", args)
+        }
+    }
+
+    /** In the Highlight tool, a tap on a highlight acts on the existing annotation. */
+    fun removeHighlightAt(doc: OpenDocument, at: PagePoint) {
+        if (doc.info.commentsHidden) return
+        editHighlight(doc) { comments -> highlightAt(comments, at) }
+    }
+
+    private fun editHighlight(
+        doc: OpenDocument,
+        addArgs: Map<String, Any?>? = null,
+        find: (List<CommentInfo>) -> CommentInfo?,
+    ) {
+        val eng = engine ?: return
+        if (!doc.info.allowsAnnotation) return
+        viewModelScope.launch {
+            try {
+                // Resolve the current annotation and edit it in one command turn: another edit
+                // can change annotation indices, and two quick applications must not stack.
+                val same = eng.command {
+                    val all = comments(doc.id)
+                    val existing = find(all)
+                    if (existing != null) {
+                        if (!existing.isPlainHighlight()) return@command existing
+                        execute("comment_delete", Engine.toJson(commentArgs(existing) + ("doc" to doc.id)).toString())
+                    } else {
+                        if (addArgs == null) return@command null
+                        execute("comment_add", Engine.toJson(addArgs + ("doc" to doc.id)).toString())
+                    }
+                    null
+                }
+                if (same == null) refresh(doc)
+                else if (document === doc) selectedComment = doc to same
+            } catch (e: MobileException) {
+                tell(e.userMessage)
+            }
+        }
     }
 
     /** Post a note at [at] (or, for a selection, a highlight carrying the note). */

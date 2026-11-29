@@ -10,4 +10,8 @@
     <string name="viewer_unlock_horizontal_scroll">Unlock horizontal scrolling</string>
     <string name="viewer_vertical_scroll_only">Vertical scrolling only</string>
     <string name="viewer_horizontal_scroll_enabled">Horizontal scrolling enabled</string>
+    <string name="viewer_show_selection_markup">Annotate selection</string>
+    <string name="viewer_hide_selection_markup">Hide annotation tools</string>
+    <string name="viewer_remove_highlight">Remove highlight</string>
+    <string name="viewer_open_highlight">Open highlight</string>
 </resources>

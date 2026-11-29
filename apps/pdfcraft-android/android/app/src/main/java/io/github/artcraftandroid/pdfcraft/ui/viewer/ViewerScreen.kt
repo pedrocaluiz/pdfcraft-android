@@ -186,6 +186,11 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     val search = doc.search
     val selection = doc.selection
     var lookupAction by remember(doc) { mutableStateOf<LookupAction?>(null) }
+    var showSelectionMarkup by remember(doc) { mutableStateOf(false) }
+    fun openLookup() {
+        showSelectionMarkup = false
+        lookupAction = vm.lookupAction
+    }
     val heldSelectionJob = remember(doc) { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     // on a desktop, zoom buttons at the bottom right: with the bars, or for a moment when the mouse
     // comes near the corner or the wheel zooms, as the reference has them
@@ -235,10 +240,9 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                     vm.tapField(doc, at) -> Unit
                     vm.tapComment(doc, at) -> Unit
                     vm.tapLink(doc, at) -> Unit
-                    reader != null && at != null && ctl.tool == ViewerTool.None -> scope.launch {
+                    choosingParagraph && reader != null && at != null -> scope.launch {
                         val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
                         if (vm.readAloudAt(doc, at, slop)) choosingParagraph = false
-                        else if (!choosingParagraph) ctl.toggleBars()
                     }
                     choosingParagraph -> Unit
                     !doc.viewer.horizontalScrollLocked && doc.viewer.mode == PageMode.SinglePage && doc.viewer.zoom <= 1.01f && edgeTap(p.x, doc.viewer.viewW) != 0 -> {
@@ -267,7 +271,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                         if (released && ctl.tool == ViewerTool.None && !vm.readingMode) {
                             when {
                                 !selected -> vm.longPressPage(doc, start, position)
-                                doc.info.allowsCopying -> lookupAction = vm.lookupAction
+                                doc.info.allowsCopying -> openLookup()
                             }
                         }
                     }
@@ -468,19 +472,17 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
         // The active tool's sheets, over everything.
         ToolSheets(vm, doc)
 
-        // Text selection's menu.
-        selection.selection?.let { sel ->
+        if (lookupAction == null) selection.selection?.let { sel ->
             SelectionHandles(doc, sel)
-            // out of the way while a handle is dragged; back where the selection ends
-            if (selection.magnifierAt == null && lookupAction == null) {
-                SelectionMenu(vm, doc, sel) { lookupAction = vm.lookupAction }
+            if (selection.magnifierAt == null) {
+                SelectionMenu(vm, doc, sel, showSelectionMarkup, { showSelectionMarkup = !showSelectionMarkup }, ::openLookup)
             }
         }
-        lookupAction?.let { action ->
-            LookupSheet(vm, doc, action, change = { lookupAction = it }, close = { lookupAction = null })
-        }
         LaunchedEffect(selection.selection?.range) {
-            if (selection.selection == null) lookupAction = null
+            if (selection.selection == null) {
+                lookupAction = null
+                showSelectionMarkup = false
+            }
         }
 
         // Sheets and dialogs.
@@ -530,6 +532,21 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 },
                 onCancelParagraph = ::cancelParagraphChoice,
                 onHeightChanged = { playerHeightPx = it },
+            )
+        }
+        // The consultation covers the player too, so its source and actions stay visible.
+        lookupAction?.let { action ->
+            LookupSheet(
+                vm, doc, action,
+                change = { lookupAction = it },
+                onAnnotate = {
+                    showSelectionMarkup = true
+                    lookupAction = null
+                },
+                close = {
+                    selection.clear()
+                    lookupAction = null
+                },
             )
         }
         if (ctl.goToPage) GoToPageDialog(doc, onDismiss = { ctl.goToPage = false })

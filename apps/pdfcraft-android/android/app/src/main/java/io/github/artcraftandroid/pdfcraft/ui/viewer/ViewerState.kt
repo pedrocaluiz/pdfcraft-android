@@ -47,8 +47,19 @@ class ViewerState(pages: List<PageSize>) {
 
     var zoom by mutableFloatStateOf(1f)
         private set
-    /** Keep the visible column fixed during horizontal gestures. */
-    var horizontalScrollLocked by mutableStateOf(false)
+    private var lockHorizontal by mutableStateOf(false)
+    private var lockedPagePadding by mutableStateOf<Pair<Float, Float>?>(null)
+    private var hasPadding = false
+
+    /** Keep the visible column and the single-page fitting area stable while reading. */
+    var horizontalScrollLocked: Boolean
+        get() = lockHorizontal
+        set(value) {
+            if (value == lockHorizontal) return
+            lockHorizontal = value
+            lockedPagePadding = if (value && hasPadding) padTop to padBottom else null
+            if (viewW > 0f) clamp()
+        }
     var scrollX by mutableFloatStateOf(0f)
         private set
     var scrollY by mutableFloatStateOf(0f)
@@ -58,9 +69,12 @@ class ViewerState(pages: List<PageSize>) {
 
     val layout: DocLayout
         get() {
+            val fittingPadding = if (mode == PageMode.SinglePage) lockedPagePadding else null
+            val top = fittingPadding?.first ?: padTop
+            val bottom = fittingPadding?.second ?: padBottom
             val c = cachedLayout
-            if (c != null && c.pages === pages && c.mode == mode && c.spread == spread && c.viewW == viewW && c.viewH == viewH && c.padTop == padTop && c.padBottom == padBottom) return c
-            return DocLayout(pages, mode, viewW, viewH, gap, margin, padTop, padBottom, spread).also { cachedLayout = it }
+            if (c != null && c.pages === pages && c.mode == mode && c.spread == spread && c.viewW == viewW && c.viewH == viewH && c.padTop == top && c.padBottom == bottom) return c
+            return DocLayout(pages, mode, viewW, viewH, gap, margin, top, bottom, spread).also { cachedLayout = it }
         }
 
     /** Continuous pages zoom out past fit-width; single-page mode rests on one page filling the width. */
@@ -71,7 +85,8 @@ class ViewerState(pages: List<PageSize>) {
      * Where a pinch that ended here comes to rest: fit-width when it stopped just short of it (a
      * slight two-finger touch shouldn't leave thin margins at the sides), else where it is (null).
      */
-    fun pinchRest(): Float? = if (mode == PageMode.Continuous && zoom >= SNAP_TO_FIT && zoom < MIN_ZOOM) MIN_ZOOM else null
+    fun pinchRest(): Float? =
+        if (!horizontalScrollLocked && mode == PageMode.Continuous && zoom in SNAP_TO_FIT..<MIN_ZOOM) MIN_ZOOM else null
 
     /** The page the reader is on: the one at the middle of the screen. */
     val currentPage: Int
@@ -93,18 +108,30 @@ class ViewerState(pages: List<PageSize>) {
         if (w == viewW && h == viewH) return
         val first = viewW == 0f
         val anchorPage = if (first) 0 else currentPage
-        val l0 = if (first) null else layout
-        val within = if (l0 != null && l0.rects.isNotEmpty()) {
-            val r = l0.rects[anchorPage]
-            ((scrollY / zoom) - r.top) / max(1f, r.height)
-        } else 0f
+        val before = if (first) null else layout.rects.getOrNull(anchorPage)
+        val within = before?.let { (scrollY / zoom - it.top) / max(1f, it.height) } ?: 0f
+        val center = before?.let {
+            Offset(
+                ((scrollX + viewW / 2f) / zoom - it.left) / max(1f, it.width),
+                ((scrollY + viewH / 2f) / zoom - it.top) / max(1f, it.height),
+            )
+        }
         viewW = w
         viewH = h
         if (!first && layout.rects.isNotEmpty()) {
             val r = layout.rects[anchorPage]
             when (mode) {
-                PageMode.Continuous -> { scrollY = (r.top + within * r.height) * zoom; scrollX = scrollX }
-                PageMode.SinglePage -> { zoom = 1f; scrollX = anchorPage * viewW; scrollY = 0f }
+                PageMode.Continuous -> scrollY = (r.top + within * r.height) * zoom
+                PageMode.SinglePage -> {
+                    if (horizontalScrollLocked && zoom > MIN_ZOOM && center != null) {
+                        scrollX = (r.left + center.x * r.width) * zoom - viewW / 2f
+                        scrollY = (r.top + center.y * r.height) * zoom - viewH / 2f
+                    } else {
+                        zoom = MIN_ZOOM
+                        scrollX = anchorPage * viewW
+                        scrollY = 0f
+                    }
+                }
             }
         }
         clamp()
@@ -112,6 +139,8 @@ class ViewerState(pages: List<PageSize>) {
 
     /** Change the layout spacing; scroll stays on the same page. */
     fun setPadding(top: Float, bottom: Float) {
+        hasPadding = true
+        if (horizontalScrollLocked && lockedPagePadding == null) lockedPagePadding = top to bottom
         if (top == padTop && bottom == padBottom) return
         val dy = top - padTop
         padTop = top
@@ -135,9 +164,7 @@ class ViewerState(pages: List<PageSize>) {
     fun scrollBy(dx: Float, dy: Float): Offset {
         val ox = scrollX
         val oy = scrollY
-        if (!horizontalScrollLocked) scrollX -= dx
-        scrollY -= dy
-        clamp()
+        setScroll(scrollX - dx, scrollY - dy)
         return Offset(dx + (scrollX - ox), dy + (scrollY - oy))
     }
 
@@ -187,6 +214,11 @@ class ViewerState(pages: List<PageSize>) {
         clamp()
     }
 
+    /** Follow playback only while automatic framing is enabled. */
+    internal fun followReadAloud(index: Int, yPoints: Float? = null) {
+        if (!horizontalScrollLocked) goToPage(index, yPoints)
+    }
+
     /** Show the spot [x], [y] (points) of page [index] at the screen's top-left, at [level] zoom (continuous pages). */
     fun showSpot(index: Int, x: Float, y: Float, level: Float) {
         val l = layout
@@ -204,9 +236,9 @@ class ViewerState(pages: List<PageSize>) {
     }
 
     /** In the locked single-page layout, a deliberate vertical swipe turns the page. */
-    fun settleLockedPageSwipe(drag: Offset, threshold: Float): Boolean {
+    fun settleLockedPageSwipe(drag: Offset, threshold: Float, movedVertically: Boolean = false): Boolean {
         if (!horizontalScrollLocked || mode != PageMode.SinglePage || zoom > 1.01f) return false
-        if (abs(drag.y) >= threshold && abs(drag.y) > abs(drag.x)) {
+        if (!movedVertically && abs(drag.y) >= threshold && abs(drag.y) > abs(drag.x)) {
             goToPage(currentPage + if (drag.y < 0f) 1 else -1)
         }
         return true
@@ -225,7 +257,7 @@ class ViewerState(pages: List<PageSize>) {
     }
 
     fun setScroll(x: Float, y: Float) {
-        scrollX = x
+        if (!horizontalScrollLocked) scrollX = x
         scrollY = y
         clamp()
     }
@@ -236,8 +268,18 @@ class ViewerState(pages: List<PageSize>) {
         val cw = l.width * zoom
         val ch = l.height * zoom
         scrollX = if (cw <= viewW) -(viewW - cw) / 2f else scrollX.coerceIn(0f, cw - viewW)
-        scrollY = if (ch <= viewH) -(viewH - ch) / 2f else scrollY.coerceIn(0f, ch - viewH)
-        if (mode == PageMode.SinglePage && zoom <= 1.001f) scrollY = 0f
+        val lockedPage = if (mode == PageMode.SinglePage && horizontalScrollLocked) l.rects.getOrNull(currentPage) else null
+        scrollY = when {
+            lockedPage != null -> {
+                // Keep the fit stable as bars open, but let the reader reach any covered text.
+                val top = min(0f, lockedPage.top * zoom - padTop)
+                val bottom = maxOf(0f, ch - viewH, lockedPage.bottom * zoom - (viewH - padBottom))
+                scrollY.coerceIn(top, bottom)
+            }
+            mode == PageMode.SinglePage && zoom <= 1.001f -> 0f
+            ch <= viewH -> -(viewH - ch) / 2f
+            else -> scrollY.coerceIn(0f, ch - viewH)
+        }
     }
 
     /** Page [i]'s rectangle on screen. */

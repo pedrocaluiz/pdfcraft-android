@@ -343,57 +343,56 @@ private fun DrawLayer(vm: AppViewModel, doc: OpenDocument) {
 private fun MarkupLayer(vm: AppViewModel, doc: OpenDocument) {
     val scope = rememberCoroutineScope()
     var drag by remember { mutableStateOf<MarkupDrag?>(null) }
-    var anchor by remember { mutableStateOf<Pair<Int, UInt>?>(null) }
+    var start by remember { mutableStateOf<PagePoint?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     val eng = vm.engine ?: return
     val markup = doc.controller.markup
     val color = vm.toolPrefs.color(markup.styled)
     val opacity = vm.toolPrefs.opacity(markup.styled)
 
-    fun extendTo(p: Offset) {
-        val (page, a) = anchor ?: return
-        val at = doc.viewer.screenToPage(p, nearest = true) ?: return
-        if (at.page != page) return
-        job?.cancel()
-        job = scope.launch {
-            val g = withContext(eng.commands) { eng.session.nearestGlyph(doc.id, page.toUInt(), at.x, at.y) } ?: return@launch
-            val s = minOf(a, g)
-            val e = maxOf(a, g) + 1u
-            val range = TextRange(page.toUInt(), s, e)
-            val rects = withContext(eng.commands) { eng.session.textRects(doc.id, range) }
-            drag = MarkupDrag(range, rects.toList().chunked(4).filter { it.size == 4 }.map { it.toFloatArray() })
-        }
+    suspend fun selectionBetween(from: PagePoint, to: PagePoint): MarkupDrag? = eng.command {
+        val page = from.page.toUInt()
+        val a = nearestGlyph(doc.id, page, from.x, from.y) ?: return@command null
+        val b = nearestGlyph(doc.id, page, to.x, to.y) ?: return@command null
+        val range = TextRange(page, minOf(a, b), maxOf(a, b) + 1u)
+        val rects = textRects(doc.id, range).chunked(4).filter { it.size == 4 }.map { it.toFloatArray() }
+        MarkupDrag(range, rects)
     }
 
     Box(
         Modifier.fillMaxSize().toolGestures(
             doc,
-            onDown = { p ->
-                val at = doc.viewer.screenToPage(p) ?: return@toolGestures
-                scope.launch {
-                    val n = withContext(eng.commands) { eng.session.glyphCount(doc.id, at.page.toUInt()) }
-                    if (n == 0u) {
-                        vm.tell(text(R.string.toolbar_no_text_to_mark))
-                        return@launch
-                    }
-                    val g = withContext(eng.commands) { eng.session.nearestGlyph(doc.id, at.page.toUInt(), at.x, at.y) } ?: return@launch
-                    anchor = at.page to g
-                }
+            onDown = { p -> start = doc.viewer.screenToPage(p) },
+            onMove = { p ->
+                val from = start ?: return@toolGestures
+                val to = doc.viewer.screenToPageOf(from.page, p) ?: return@toolGestures
+                job?.cancel()
+                job = scope.launch { drag = selectionBetween(from, to) }
             },
-            onMove = { p -> extendTo(p) },
-            onUp = { _, _ ->
-                val d = drag
+            onUp = { p, moved ->
+                val from = start
+                start = null
+                job?.cancel()
                 drag = null
-                anchor = null
-                if (d != null && d.rects.isNotEmpty()) {
-                    // the sub-tool and its colour as they are now, not when the layer was made
-                    val m = doc.controller.markup
-                    vm.addMarkup(doc, m, d.range.page.toInt(), d.rects, vm.toolPrefs.color(m.styled), vm.toolPrefs.opacity(m.styled))
+                val active = doc.controller.markup
+                if (!moved) {
+                    if (active == TextMarkup.Highlight && from != null) vm.removeHighlightAt(doc, from)
+                } else if (from != null) {
+                    val to = doc.viewer.screenToPageOf(from.page, p) ?: return@toolGestures
+                    scope.launch {
+                        val selection = selectionBetween(from, to)
+                        if (selection == null) {
+                            vm.tell(text(R.string.toolbar_no_text_to_mark))
+                        } else {
+                            vm.addMarkup(doc, active, from.page, selection.rects, vm.toolPrefs.color(active.styled), vm.toolPrefs.opacity(active.styled))
+                        }
+                    }
                 }
             },
             onCancel = {
+                job?.cancel()
+                start = null
                 drag = null
-                anchor = null
             },
         ),
     ) {
