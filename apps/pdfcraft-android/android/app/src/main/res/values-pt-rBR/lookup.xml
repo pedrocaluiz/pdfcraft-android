@@ -21,4 +21,11 @@
     <string name="lookup_copy_open_web">Copiar texto e abrir o site</string>
     <string name="lookup_website_unavailable">Texto copiado. Não foi possível abrir o site de tradução.</string>
     <string name="lookup_offline_interrupted">A tradução offline foi interrompida. Você pode tentar novamente ou abrir o trecho no Google Tradutor.</string>
+    <string name="lookup_translate_with_fallback">Traduzir online</string>
+    <string name="lookup_use_online">Usar tradução online</string>
+    <string name="lookup_use_offline">Usar tradução offline</string>
+    <string name="lookup_enable_online">Ativar</string>
+    <string name="lookup_working_online">Traduzindo online…</string>
+    <string name="lookup_offline_result">Traduzido no aparelho</string>
+    <string name="lookup_online_consent">O PdfCraft envia o trecho selecionado ao MyMemory. Se o serviço demorar ou estiver indisponível, o PdfCraft traduz no aparelho.</string>
 </resources>

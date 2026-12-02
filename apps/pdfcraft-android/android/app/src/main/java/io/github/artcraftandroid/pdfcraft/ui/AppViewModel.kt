@@ -773,6 +773,14 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     private val appPrefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
 
     val offlineLookup = OfflineLookup(app)
+    val onlineLookup = io.github.artcraftandroid.pdfcraft.engine.OnlineLookup(app)
+    var onlineTranslation by mutableStateOf(appPrefs.getBoolean("onlineTranslation", false))
+        private set
+
+    fun updateOnlineTranslation(enabled: Boolean) {
+        onlineTranslation = enabled
+        appPrefs.edit().putBoolean("onlineTranslation", enabled).apply()
+    }
 
     var lookupAction by mutableStateOf(LookupAction.entries.firstOrNull {
         it.name == appPrefs.getString("longPressLookup", null)

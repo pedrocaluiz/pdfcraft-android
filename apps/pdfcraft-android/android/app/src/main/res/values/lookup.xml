@@ -21,4 +21,11 @@
     <string name="lookup_copy_open_web">Copy text and open website</string>
     <string name="lookup_website_unavailable">Text copied. The translation website could not open.</string>
     <string name="lookup_offline_interrupted">Offline translation stopped. You can retry or open the selection in Google Translate.</string>
+    <string name="lookup_translate_with_fallback">Translate online</string>
+    <string name="lookup_use_online">Use online translation</string>
+    <string name="lookup_use_offline">Use offline translation</string>
+    <string name="lookup_enable_online">Enable</string>
+    <string name="lookup_working_online">Translating online…</string>
+    <string name="lookup_offline_result">Translated on device</string>
+    <string name="lookup_online_consent">PdfCraft sends the selected text to MyMemory for translation. If it takes too long or the service is unavailable, PdfCraft translates on this device.</string>
 </resources>
