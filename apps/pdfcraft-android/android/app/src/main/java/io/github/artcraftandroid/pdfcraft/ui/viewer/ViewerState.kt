@@ -336,23 +336,23 @@ class ViewerState(pages: List<PageSize>) {
         if (viewW <= 0f || pages.isEmpty()) return emptyList()
         val out = ArrayList<ImageRequest>()
         val visible = visiblePages()
-        for (i in visible) out.add(baseRequest(i, gen, maxScale, colors))
+        val baseLevel = baseLevel()
+        for (i in visible) out.add(ImageRequest(baseImageKey(i, gen, baseLevel, maxScale, colors), null))
         val level = detailLevel()
         if (level > 0) {
             for (i in visible) tilesFor(i, gen, level, maxScale, colors, out)
         }
         val around = visiblePages(if (zoom < LOWRES_BELOW) 0.5f else 1.5f)
-        for (i in around) if (i !in visible) out.add(baseRequest(i, gen, maxScale, colors))
+        for (i in around) if (i !in visible) out.add(ImageRequest(baseImageKey(i, gen, baseLevel, maxScale, colors), null))
         return out
     }
 
     /** Zoomed far out, whole pages are drawn from half-scale renders ([LOWRES_LEVEL]); many fit on screen. */
     fun baseLevel(): Int = if (zoom < LOWRES_BELOW) LOWRES_LEVEL else 0
 
-    private fun baseRequest(i: Int, gen: Long, maxScale: Float, colors: PageColor): ImageRequest {
-        val level = baseLevel()
+    fun baseImageKey(i: Int, gen: Long, level: Int, maxScale: Float, colors: PageColor): ImageKey {
         val factor = if (level == LOWRES_LEVEL) 0.5f else 1f
-        return ImageRequest(ImageKey(i, gen, level, colors = colors), min(layout.scaleOf(i) * factor, maxScale), null)
+        return ImageKey(i, gen, level, min(layout.scaleOf(i) * factor, maxScale), colors = colors)
     }
 
     /** 0 at about zoom 1; then one level per half octave of zoom. */
@@ -382,7 +382,7 @@ class ViewerState(pages: List<PageSize>) {
                 val w = min(TILE, pw - x)
                 val h = min(TILE, ph - y)
                 if (w <= 0 || h <= 0) continue
-                out.add(ImageRequest(ImageKey(i, gen, level, ty * cols + tx, colors), s, TileRect(x.toUInt(), y.toUInt(), w.toUInt(), h.toUInt())))
+                out.add(ImageRequest(ImageKey(i, gen, level, s, ty * cols + tx, colors), TileRect(x.toUInt(), y.toUInt(), w.toUInt(), h.toUInt())))
             }
         }
     }

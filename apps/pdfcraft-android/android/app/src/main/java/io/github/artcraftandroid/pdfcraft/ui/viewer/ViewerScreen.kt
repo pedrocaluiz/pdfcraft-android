@@ -285,7 +285,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 if (ctl.tool == ViewerTool.None || ctl.tool == ViewerTool.FillSign) drawFieldTints(doc)
                 if (!doc.info.commentsHidden) drawNotes(doc, ctl.pageColors.darkPaper, vm.selectedComment?.takeIf { it.first === doc }?.second)
                 vm.selectedComment?.takeIf { it.first === doc }?.second?.let { drawCommentSelection(doc, it) }
-                vm.readAloud?.let { drawReadAloud(doc, it) }
+                vm.readAloud?.let { drawReadAloud(doc, it, ctl.pageColors.darkPaper) }
                 drawSearchHits(doc)
                 drawSelection(doc)
                 drawLinkFlash(doc)

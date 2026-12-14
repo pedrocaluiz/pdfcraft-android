@@ -19,19 +19,29 @@ import kotlinx.coroutines.withContext
 
 /**
  * What to draw: a whole page at the zoom-1 scale ([tile] null), or one tile of it at a deeper
- * zoom level. [gen] is the document's edit generation, so an edit asks for new pixels.
+ * zoom level. [gen] is the document's edit generation. [scale] is the actual raster scale,
+ * which can change when the viewport is resized without changing the zoom level.
  */
-data class ImageKey(val page: Int, val gen: Long, val level: Int, val tile: Int = -1, val colors: PageColor = PageColor.ORIGINAL) {
+data class ImageKey(
+    val page: Int,
+    val gen: Long,
+    val level: Int,
+    val scale: Float,
+    val tile: Int = -1,
+    val colors: PageColor = PageColor.ORIGINAL,
+) {
     val isBase get() = tile < 0
 }
 
 /** A rendered image and where it goes: a page, or a tile's rectangle in device pixels at its scale. */
-class PageImage(val key: ImageKey, val bitmap: ImageBitmap, val scale: Float, val x: Int, val y: Int) {
+class PageImage(val key: ImageKey, val bitmap: ImageBitmap, val x: Int, val y: Int) {
     val bytes: Int get() = bitmap.width * bitmap.height * 4
 }
 
-/** A request: the key, and how to render it (page, scale, tile). */
-data class ImageRequest(val key: ImageKey, val scale: Float, val tile: TileRect?)
+/** A request: the image identity and the rectangle to rasterize for a tile. */
+data class ImageRequest(val key: ImageKey, val tile: TileRect?) {
+    val scale get() = key.scale
+}
 
 /**
  * The rendered pages and tiles of one document, and the workers that render what the view asks
@@ -121,7 +131,7 @@ class PageImages(
             val image = try {
                 withContext(engine.renders) {
                     val img = engine.session.renderViewPage(doc, r.key.page.toUInt(), r.scale, r.tile, r.key.colors)
-                    PageImage(r.key, img.toBitmap().asImageBitmap(), r.scale, r.tile?.x?.toInt() ?: 0, r.tile?.y?.toInt() ?: 0)
+                    PageImage(r.key, img.toBitmap().asImageBitmap(), r.tile?.x?.toInt() ?: 0, r.tile?.y?.toInt() ?: 0)
                 }
             } catch (e: Exception) {
                 Log.w("PdfCraft", "render of ${r.key} failed: ${e.message}")

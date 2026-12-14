@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -461,19 +462,28 @@ internal fun paragraphStart(blocks: List<ReadingBlock>, word: TextRange): UInt? 
 /** "1.0x", "1.25x": the speed as the player shows it. */
 internal fun speedLabel(s: Float): String = if (s * 10f % 1f == 0f) "%.1fx".format(Locale.US, s) else "%.2fx".format(Locale.US, s)
 
-/** The paragraph being read, pale yellow, and its current word, stronger, laid over the page. */
-fun DrawScope.drawReadAloud(doc: OpenDocument, r: ReadAloud) {
-    fun mark(rects: List<Float>, color: Color, pad: Float) {
+/** Keep the paragraph softly tinted and give the spoken word its own visible outline. */
+fun DrawScope.drawReadAloud(doc: OpenDocument, r: ReadAloud, darkPaper: Boolean) {
+    val outline = if (darkPaper) Color(0xFFFFD54F) else Color(0xFF795000)
+    val radius = CornerRadius(3f * density)
+    fun mark(rects: List<Float>, pad: Float, word: Boolean) {
         var i = 0
         while (i + 3 < rects.size) {
             val a = doc.viewer.pageToScreen(r.page, rects[i], rects[i + 1])
             val b = doc.viewer.pageToScreen(r.page, rects[i + 2], rects[i + 3])
-            drawRoundRect(color, Offset(a.x - pad, a.y - pad), Size(b.x - a.x + 2 * pad, b.y - a.y + 2 * pad), CornerRadius(2f * density), blendMode = BlendMode.Multiply)
+            val topLeft = Offset(a.x - pad, a.y - pad)
+            val size = Size(b.x - a.x + 2 * pad, b.y - a.y + 2 * pad)
+            if (word) {
+                drawRoundRect(Color(0xFFFFC107).copy(alpha = if (darkPaper) 0.24f else 0.36f), topLeft, size, radius)
+                drawRoundRect(outline, topLeft, size, radius, style = Stroke(width = 2f * density))
+            } else {
+                drawRoundRect(Color(0xFFFFFFBB), topLeft, size, radius, blendMode = BlendMode.Multiply)
+            }
             i += 4
         }
     }
-    mark(r.blockRects, Color(0xFFFFFFBB), 1f * density)
-    mark(r.wordRects, Color(0xFFF8D904), 1.5f * density)
+    mark(r.blockRects, 1f * density, word = false)
+    mark(r.wordRects, 1.5f * density, word = true)
 }
 
 /**

@@ -213,6 +213,31 @@ class ViewerGeometryTest {
     }
 
     @Test
+    fun rotatingTheViewportDoesNotReuseTilesAtThePreviousScale() {
+        val s = state(listOf(letter))
+        s.zoomTo(2f, Offset.Zero)
+        s.horizontalScrollLocked = true
+        val gen = 1L
+        val maxScale = 100f
+        val portrait = s.requests(gen, maxScale)
+        val portraitTiles = portrait.filter { it.tile != null }.associateBy { it.key }
+
+        s.setViewport(2000f, 1080f)
+
+        val landscape = s.requests(gen, maxScale)
+        val landscapeTiles = landscape.filter { it.tile != null }
+        assertTrue(portraitTiles.isNotEmpty() && landscapeTiles.isNotEmpty())
+        // The same zoom level now covers a different raster grid. Old tiles must miss the cache.
+        assertEquals(portrait.first().key.level, landscape.first().key.level)
+        assertEquals(portraitTiles.keys.first().level, landscapeTiles.first().key.level)
+        assertTrue(landscapeTiles.none { it.key in portraitTiles })
+        assertTrue(landscape.first().key != portrait.first().key)
+
+        s.setViewport(1080f, 2000f)
+        assertEquals(portrait.first().key, s.requests(gen, maxScale).first().key)
+    }
+
+    @Test
     fun switchingToSinglePageKeepsThePage() {
         val s = state(List(8) { letter })
         s.goToPage(5)

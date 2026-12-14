@@ -99,8 +99,8 @@ fun PageCanvas(
     val scope = rememberCoroutineScope()
     state.gap = with(density) { gap.toPx() }
     state.margin = with(density) { margin.toPx() }
-    // device pixels per point beyond which a whole page isn't worth more pixels (tiles take over)
-    val maxScale = with(density) { 4.dp.toPx() }
+    // Use the same raster scale limit for the request and the cache lookup.
+    val maxScale = with(density) { 16.dp.toPx() }
     val flinger = remember { arrayOfNulls<Job>(1) }
     val heldAt = remember(state) { arrayOfNulls<Offset>(1) }
     val tap by rememberUpdatedState(onTap)
@@ -114,7 +114,7 @@ fun PageCanvas(
     val raster = look.colors.raster
     LaunchedEffect(state, images, generation, maxScale, raster) {
         snapshotFlow { Triple(state.zoom, state.scrollX to state.scrollY, state.layout) }.collect {
-            images.want(state.requests(generation, maxScale * 4f, raster))
+            images.want(state.requests(generation, maxScale, raster))
         }
     }
 
@@ -298,7 +298,7 @@ fun PageCanvas(
             // read the image version so arrivals redraw
             images.version
             drawRect(look.background)
-            drawPages(state, images, generation, look, maxScale * 4f)
+            drawPages(state, images, generation, look, maxScale)
             overlay()
         }
     }
@@ -334,8 +334,8 @@ private fun DrawScope.drawPages(state: ViewerState, images: PageImages, gen: Lon
         drawRect(look.pageShadow, topLeft = Offset(r.left - 1f, r.top - 1f), size = Size(r.width + 2f, r.height + 2f))
         drawRect(if (look.colors.darkPaper) Color.Black else Color.White, topLeft = r.topLeft, size = r.size)
         val raster = look.colors.raster
-        val base = images.get(ImageKey(i, gen, state.baseLevel(), colors = raster))
-            ?: images.get(ImageKey(i, gen, 0, colors = raster)) ?: images.latestBase(i, raster)
+        val base = images.get(state.baseImageKey(i, gen, state.baseLevel(), maxScale, raster))
+            ?: images.get(state.baseImageKey(i, gen, 0, maxScale, raster)) ?: images.latestBase(i, raster)
         if (base != null) drawImageIn(base, r, look.colors.filter)
         if (level > 0) {
             val s = state.levelScale(i, level, maxScale)
@@ -349,7 +349,7 @@ private fun DrawScope.drawPages(state: ViewerState, images: PageImages, gen: Lon
             val vx1 = ((size.width - r.left) / k).toInt() / ViewerState.TILE
             val vy1 = ((size.height - r.top) / k).toInt() / ViewerState.TILE
             for (ty in vy0..minOf(vy1, rows - 1)) for (tx in vx0..minOf(vx1, cols - 1)) {
-                val t = images.get(ImageKey(i, gen, level, ty * cols + tx, raster)) ?: continue
+                val t = images.get(ImageKey(i, gen, level, s, ty * cols + tx, raster)) ?: continue
                 val dst = Rect(r.left + t.x * k, r.top + t.y * k, r.left + (t.x + t.bitmap.width) * k, r.top + (t.y + t.bitmap.height) * k)
                 drawImageIn(t, dst, look.colors.filter)
             }
